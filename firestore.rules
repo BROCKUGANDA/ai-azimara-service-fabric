@@ -1,0 +1,697 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isGlobalAdmin() {
+      return isVerified() && request.auth.token.email == 'otemaach@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // -------------------------------------------------------------------------
+    // Workspace Membership & RBAC Helpers (Master Gate)
+    // -------------------------------------------------------------------------
+    function memberPath(wsId, uid) {
+      return /databases/$(database)/documents/workspaces/$(wsId)/members/$(uid);
+    }
+
+    function hasMemberDoc(wsId) {
+      return isSignedIn() && exists(memberPath(wsId, request.auth.uid));
+    }
+
+    function myMember(wsId) {
+      return get(memberPath(wsId, request.auth.uid)).data;
+    }
+
+    function isActiveMember(wsId) {
+      return hasMemberDoc(wsId) && myMember(wsId).status == 'active';
+    }
+
+    function isProviderRole(role) {
+      return role in [
+        'provider_owner',
+        'delivery_director',
+        'ops_manager',
+        'analyst',
+        'ai_supervisor',
+        'auditor'
+      ];
+    }
+
+    function isProviderStaff(wsId) {
+      return isActiveMember(wsId) && isProviderRole(myMember(wsId).role);
+    }
+
+    function isWorkspaceAdmin(wsId) {
+      return isActiveMember(wsId) && myMember(wsId).role in ['provider_owner', 'delivery_director'];
+    }
+
+    function isApprover(wsId) {
+      return isActiveMember(wsId) && myMember(wsId).role in [
+        'provider_owner',
+        'delivery_director',
+        'ops_manager',
+        'ai_supervisor',
+        'auditor',
+        'client_admin'
+      ];
+    }
+
+    function isProviderOperator(wsId) {
+      return isActiveMember(wsId) && myMember(wsId).role in [
+        'provider_owner',
+        'delivery_director',
+        'ops_manager',
+        'analyst',
+        'ai_supervisor'
+      ];
+    }
+
+    function canReadClientScoped(wsId, docData) {
+      return isActiveMember(wsId) && (
+        isProviderRole(myMember(wsId).role) ||
+        (myMember(wsId).role in ['client_admin', 'client_requester'] &&
+          docData.clientOrgId == myMember(wsId).clientOrgId)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (No existing()/diff() inside helpers)
+    // -------------------------------------------------------------------------
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'defaultWorkspaceId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.displayName, 1, 120) &&
+        (!('defaultWorkspaceId' in data) || isStringBounded(data.defaultWorkspaceId, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'roleTitle', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.email, 3, 254) &&
+        (!('roleTitle' in data) || isStringBounded(data.roleTitle, 0, 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'slug', 'ownerId', 'isDemo', 'currency', 'timezone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'slug', 'ownerId', 'isDemo', 'currency', 'timezone', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.name, 2, 120) &&
+        isStringBounded(data.slug, 2, 80) &&
+        data.slug.matches('^[a-z0-9\\-]+$') &&
+        isValidId(data.ownerId) &&
+        data.isDemo is bool &&
+        isStringBounded(data.currency, 3, 6) &&
+        isStringBounded(data.timezone, 1, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'clientOrgId', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'role', 'clientOrgId', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        isStringBounded(data.displayName, 1, 120) &&
+        data.role in [
+          'provider_owner',
+          'delivery_director',
+          'ops_manager',
+          'analyst',
+          'ai_supervisor',
+          'client_admin',
+          'client_requester',
+          'auditor'
+        ] &&
+        isStringBounded(data.clientOrgId, 0, 128) &&
+        data.status in ['active', 'invited', 'revoked'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceDoc(data, wsId, expectedKind) {
+      return data.keys().hasAll(['workspaceId', 'clientOrgId', 'kind', 'status', 'title', 'createdBy', 'data', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'clientOrgId', 'caseId', 'kind', 'status', 'title', 'createdBy', 'data', 'createdAt', 'updatedAt']) &&
+        data.workspaceId == wsId &&
+        isStringBounded(data.clientOrgId, 0, 128) &&
+        (!('caseId' in data) || isStringBounded(data.caseId, 0, 128)) &&
+        data.kind == expectedKind &&
+        isStringBounded(data.status, 1, 64) &&
+        isStringBounded(data.title, 1, 240) &&
+        isValidId(data.createdBy) &&
+        data.data is map &&
+        data.data.size() <= 48 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditEvent(data, wsId) {
+      return data.keys().hasAll(['workspaceId', 'actorId', 'actorName', 'action', 'entityType', 'entityId', 'prevHash', 'entryHash', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['workspaceId', 'actorId', 'actorName', 'action', 'entityType', 'entityId', 'prevHash', 'entryHash', 'summary', 'createdAt']) &&
+        data.workspaceId == wsId &&
+        isValidId(data.actorId) &&
+        isStringBounded(data.actorName, 1, 120) &&
+        isStringBounded(data.action, 1, 120) &&
+        isStringBounded(data.entityType, 1, 64) &&
+        isStringBounded(data.entityId, 1, 128) &&
+        isStringBounded(data.prevHash, 8, 128) &&
+        isStringBounded(data.entryHash, 8, 128) &&
+        isStringBounded(data.summary, 0, 600) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMeta(data, wsId) {
+      return data.keys().hasAll(['workspaceId', 'kind', 'data', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'kind', 'data', 'updatedBy', 'updatedAt']) &&
+        data.workspaceId == wsId &&
+        isStringBounded(data.kind, 1, 64) &&
+        data.data is map &&
+        data.data.size() <= 48 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Users (Split Collection PII Isolation)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isGlobalAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isGlobalAdmin());
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserPublic(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserPublic(incoming()) &&
+        (isOwner(userId) || isGlobalAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'defaultWorkspaceId', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isGlobalAdmin());
+        allow list: if false;
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidUserPrivate(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidUserPrivate(incoming()) &&
+          (isOwner(userId) || isGlobalAdmin()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'roleTitle', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Workspaces (Multi-Tenant Root)
+    // -------------------------------------------------------------------------
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isActiveMember(workspaceId) || isGlobalAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isGlobalAdmin());
+      allow create: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        (isWorkspaceAdmin(workspaceId) || isGlobalAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'timezone', 'updatedAt']);
+      allow delete: if false;
+
+      // RBAC Memberships
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId) &&
+          (isOwner(memberId) || isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isActiveMember(workspaceId) &&
+          (existing().userId == request.auth.uid || isProviderStaff(workspaceId));
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().userId == memberId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            // Initial workspace owner bootstrap in same batch as workspace creation
+            (memberId == request.auth.uid &&
+              incoming().role == 'provider_owner' &&
+              incoming().status == 'active' &&
+              existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+              getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid) ||
+            // Workspace admin adding members
+            isWorkspaceAdmin(workspaceId) ||
+            isGlobalAdmin()
+          );
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          (isWorkspaceAdmin(workspaceId) || isGlobalAdmin()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'clientOrgId', 'status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Client-scoped operational collections (cases, evidence, deliverables, engagements, graphNodes, graphEdges)
+      match /cases/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'case') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isProviderOperator(workspaceId) ||
+            (isActiveMember(workspaceId) &&
+              myMember(workspaceId).role in ['client_admin', 'client_requester'] &&
+              incoming().clientOrgId == myMember(workspaceId).clientOrgId &&
+              incoming().status == 'NEW')
+          );
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'case') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientOrgId == existing().clientOrgId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (
+            isProviderOperator(workspaceId) ||
+            (isActiveMember(workspaceId) &&
+              myMember(workspaceId).role in ['client_admin', 'client_requester'] &&
+              existing().clientOrgId == myMember(workspaceId).clientOrgId &&
+              existing().status in ['INFORMATION_REQUIRED', 'AWAITING_CUSTOMER_ACCEPTANCE']) ||
+            isGlobalAdmin()
+          );
+        allow delete: if false;
+      }
+
+      match /evidence/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'evidence') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canReadClientScoped(workspaceId, incoming());
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'evidence') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientOrgId == existing().clientOrgId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /deliverables/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'deliverable') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'deliverable') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientOrgId == existing().clientOrgId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          (
+            isProviderOperator(workspaceId) ||
+            (canReadClientScoped(workspaceId, existing()) &&
+              existing().status == 'awaiting_acceptance' &&
+              incoming().status in ['accepted', 'changes_requested']) ||
+            isGlobalAdmin()
+          );
+        allow delete: if false;
+      }
+
+      match /approvals/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'approval') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'approval') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientOrgId == existing().clientOrgId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          (
+            (existing().status == 'pending' &&
+              incoming().status in ['approved', 'rejected', 'changes_requested', 'invalidated', 'expired'] &&
+              isApprover(workspaceId) &&
+              canReadClientScoped(workspaceId, existing())) ||
+            isWorkspaceAdmin(workspaceId) ||
+            isGlobalAdmin()
+          );
+        allow delete: if false;
+      }
+
+      match /engagements/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'engagement') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'engagement') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /graphNodes/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'graphNode') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canReadClientScoped(workspaceId, incoming());
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'graphNode') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /graphEdges/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'graphEdge') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canReadClientScoped(workspaceId, incoming());
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Service catalog (readable by all active workspace members, editable by provider staff)
+      match /services/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (isActiveMember(workspaceId) || isGlobalAdmin());
+        allow list: if isActiveMember(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'service') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'service') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      // Provider-only internal operational collections
+      match /clients/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (canReadClientScoped(workspaceId, existing()) || isGlobalAdmin());
+        allow list: if canReadClientScoped(workspaceId, existing());
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'client') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'client') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /research/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isProviderStaff(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'research') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /agentRuns/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isProviderStaff(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'agentRun') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'agentRun') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /workflows/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isProviderStaff(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'workflow') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'workflow') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      match /integrations/{recordId} {
+        allow get: if isValidId(workspaceId) && isValidId(recordId) &&
+          (isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isProviderStaff(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'integration') &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProviderOperator(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(recordId) &&
+          isValidWorkspaceDoc(incoming(), workspaceId, 'integration') &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          (isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+
+      // Append-only hash-chained audit ledger
+      match /auditEvents/{eventId} {
+        allow get: if isValidId(workspaceId) && isValidId(eventId) &&
+          (isProviderStaff(workspaceId) || isGlobalAdmin());
+        allow list: if isProviderStaff(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(eventId) &&
+          isValidAuditEvent(incoming(), workspaceId) &&
+          incoming().actorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isActiveMember(workspaceId);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Workspace metadata / sentinels
+      match /meta/{metaId} {
+        allow get: if isValidId(workspaceId) && isValidId(metaId) &&
+          (isActiveMember(workspaceId) || isGlobalAdmin());
+        allow list: if isActiveMember(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(metaId) &&
+          isValidMeta(incoming(), workspaceId) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceAdmin(workspaceId) || isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(metaId) &&
+          isValidMeta(incoming(), workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().kind == existing().kind &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedBy', 'updatedAt']) &&
+          (isWorkspaceAdmin(workspaceId) || isProviderOperator(workspaceId) || isGlobalAdmin());
+        allow delete: if false;
+      }
+    }
+  }
+}

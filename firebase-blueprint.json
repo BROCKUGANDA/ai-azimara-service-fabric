@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public-safe user profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "defaultWorkspaceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated user PII restricted strictly to owner or global admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Service provider tenant organization.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 6 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "ownerId", "isDemo", "currency", "timezone", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "RBAC membership binding a user to a workspace and optional client organization.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "provider_owner",
+            "delivery_director",
+            "ops_manager",
+            "analyst",
+            "ai_supervisor",
+            "client_admin",
+            "client_requester",
+            "auditor"
+          ]
+        },
+        "clientOrgId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "invited", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "clientOrgId", "status", "createdAt", "updatedAt"]
+    },
+    "WorkspaceDocument": {
+      "title": "WorkspaceDocument",
+      "description": "Tenant-scoped operational entity persisted inside a workspace collection.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientOrgId": { "type": "string", "maxLength": 128 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "data": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "clientOrgId", "kind", "status", "title", "createdBy", "data", "createdAt", "updatedAt"]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Append-only hash-chained audit event.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prevHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "entryHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "actorId", "actorName", "action", "entityType", "entityId", "prevHash", "entryHash", "summary", "createdAt"]
+    },
+    "WorkspaceMeta": {
+      "title": "WorkspaceMeta",
+      "description": "Workspace configuration document (seed sentinel, unit costs, SLA policies).",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "kind", "data", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public-safe user profile without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only PII record."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Service provider tenant workspace."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace RBAC membership keyed by user UID."
+    },
+    "/workspaces/{workspaceId}/clients/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Enterprise client organizations."
+    },
+    "/workspaces/{workspaceId}/services/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Service catalog offerings and commercial models."
+    },
+    "/workspaces/{workspaceId}/engagements/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Client service engagements and contracts."
+    },
+    "/workspaces/{workspaceId}/cases/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Managed service cases with explicit lifecycle states."
+    },
+    "/workspaces/{workspaceId}/graphNodes/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Verified Service Work Graph nodes."
+    },
+    "/workspaces/{workspaceId}/graphEdges/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Verified Service Work Graph relationships."
+    },
+    "/workspaces/{workspaceId}/evidence/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Evidence vault metadata, SHA-256 hashes, and extraction layers."
+    },
+    "/workspaces/{workspaceId}/research/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "External research runs and Tavily citations."
+    },
+    "/workspaces/{workspaceId}/agentRuns/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Specialized AI agent execution runs."
+    },
+    "/workspaces/{workspaceId}/approvals/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Human governance approval requests and decisions."
+    },
+    "/workspaces/{workspaceId}/workflows/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Versioned Workflow Studio definitions."
+    },
+    "/workspaces/{workspaceId}/integrations/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "External connector registrations and tool execution history."
+    },
+    "/workspaces/{workspaceId}/deliverables/{recordId}": {
+      "schema": { "$ref": "#/entities/WorkspaceDocument" },
+      "description": "Generated service reports and customer acceptance records."
+    },
+    "/workspaces/{workspaceId}/auditEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditEvent" },
+      "description": "Append-only hash-chained audit ledger."
+    },
+    "/workspaces/{workspaceId}/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMeta" },
+      "description": "Workspace configuration sentinel and unit-cost tables."
+    }
+  }
+}

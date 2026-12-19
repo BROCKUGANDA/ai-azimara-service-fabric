@@ -1,0 +1,370 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   THE OPTICAL SIGNAL LOOM — AI Azimara Service Fabric Design Tokens
+   Refined Obsidian × Verdigris-Mint × Glacial Sapphire × Burnished Gold-Amber
+   + Calm Frosted Porcelain Enterprise Customer Portal
+   ============================================================================ */
+
+@theme {
+  /* Core Signal Loom Palette */
+  --color-void: #050A0F;
+  --color-graphite: #0B151D;
+  --color-slate-surface: #12212D;
+  --color-raised-slate: #1A2E3D;
+  --color-porcelain: #F0F5F3;
+  --color-mist: #96AEB3;
+  --color-signal-mint: #4BE8C4;
+  --color-electric-blue: #6EB0FF;
+  --color-signal-amber: #F4C16D;
+  --color-signal-coral: #F2746B;
+
+  /* Light Portal Neutrals (cool-tinted, <5% saturation) */
+  --color-portal-canvas: #EEF3F5;
+  --color-portal-surface: #FFFFFF;
+  --color-portal-subtle: #E4ECEF;
+  --color-portal-ink: #0C1821;
+  --color-portal-muted: #4A606B;
+  --color-portal-border: #CFDCE0;
+
+  /* Typography (2+1 Rule: Sora display + Plus Jakarta Sans UI + IBM Plex Mono data) */
+  --font-display: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --loom-bg: #EEF3F5;
+  --loom-foundation: rgba(255, 255, 255, 0.84);
+  --loom-surface: rgba(248, 252, 253, 0.9);
+  --loom-elevated: rgba(226, 236, 240, 0.92);
+  --loom-border: rgba(14, 30, 42, 0.11);
+  --loom-border-strong: rgba(14, 30, 42, 0.22);
+  --loom-text: #0C1821;
+  --loom-text-secondary: #3C515C;
+  --loom-text-muted: #566C77;
+  --loom-accent: #0B876B;
+  --loom-accent-ink: #FFFFFF;
+  --loom-info: #225FE6;
+  --loom-warn: #A86407;
+  --loom-danger: #C5382F;
+
+  /* Posture-reactive atmospheric aura tokens (updated by AdaptiveProvider) */
+  --loom-aura-1: rgba(11, 135, 107, 0.10);
+  --loom-aura-2: rgba(34, 95, 230, 0.08);
+  --loom-aura-3: rgba(244, 193, 109, 0.05);
+  --loom-posture-accent: #0B876B;
+  --loom-posture-secondary: #225FE6;
+
+  /* Glass surface tokens */
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 249, 251, 0.80) 100%);
+  --glass-header-bg: rgba(244, 248, 250, 0.86);
+  --glass-drawer-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 247, 249, 0.92) 100%);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 16px 38px -22px rgba(10, 28, 40, 0.22), 0 1px 0 rgba(255, 255, 255, 0.65);
+
+  /* Adaptive density */
+  --loom-section-gap: 1.5rem;
+  --loom-card-pad-y: 1rem;
+  --loom-card-pad-x: 1.25rem;
+  --loom-row-pad-y: 0.75rem;
+  color-scheme: light;
+}
+
+.dark {
+  --loom-bg: #050A0F;
+  --loom-foundation: rgba(11, 22, 31, 0.74);
+  --loom-surface: rgba(16, 30, 42, 0.72);
+  --loom-elevated: rgba(26, 46, 62, 0.84);
+  --loom-border: rgba(176, 214, 220, 0.14);
+  --loom-border-strong: rgba(176, 214, 220, 0.28);
+  --loom-text: #F0F5F3;
+  --loom-text-secondary: #B7C9CD;
+  --loom-text-muted: #8BA4AA;
+  --loom-accent: #4BE8C4;
+  --loom-accent-ink: #041510;
+  --loom-info: #6EB0FF;
+  --loom-warn: #F4C16D;
+  --loom-danger: #F2746B;
+
+  --loom-aura-1: rgba(75, 232, 196, 0.14);
+  --loom-aura-2: rgba(110, 176, 255, 0.13);
+  --loom-aura-3: rgba(244, 193, 109, 0.06);
+  --loom-posture-accent: #4BE8C4;
+  --loom-posture-secondary: #6EB0FF;
+
+  /* Optical smoked glass tokens */
+  --glass-bg: linear-gradient(
+    158deg,
+    rgba(24, 44, 58, 0.62) 0%,
+    rgba(11, 22, 31, 0.74) 44%,
+    rgba(7, 15, 22, 0.84) 100%
+  );
+  --glass-header-bg: rgba(7, 14, 20, 0.78);
+  --glass-drawer-bg: linear-gradient(
+    165deg,
+    rgba(17, 32, 44, 0.92) 0%,
+    rgba(8, 16, 24, 0.95) 55%,
+    rgba(5, 11, 16, 0.97) 100%
+  );
+  --glass-rim: inset 0 1px 0 rgba(220, 246, 244, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.025);
+  --glass-shadow: 0 22px 52px -26px rgba(0, 0, 0, 0.85), 0 4px 16px -8px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+/* Adaptive compact density during Incident Triage posture */
+[data-density="compact"] {
+  --loom-section-gap: 0.95rem;
+  --loom-card-pad-y: 0.65rem;
+  --loom-card-pad-x: 0.95rem;
+  --loom-row-pad-y: 0.45rem;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--loom-bg);
+    color: var(--loom-text);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--loom-bg);
+    color: var(--loom-text);
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.02em;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--loom-accent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   Custom Optical Glassmorphism & Atmospheric Aura Veils
+   backdrop-filter is automatically skipped under .software-gl (SwiftShader)
+   so rendering stays responsive while preserving the layered smoked-glass look.
+   ============================================================================ */
+
+.loom-aura-overlay-dark {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(62% 52% at 16% 12%, var(--loom-aura-1) 0%, transparent 66%),
+    radial-gradient(54% 48% at 86% 18%, var(--loom-aura-2) 0%, transparent 68%),
+    radial-gradient(48% 42% at 54% 92%, var(--loom-aura-3) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(5, 10, 15, 0.22) 0%, rgba(5, 10, 15, 0.56) 55%, rgba(5, 10, 15, 0.86) 100%);
+  transition: opacity 450ms ease;
+}
+
+.loom-aura-overlay-light {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(58% 48% at 14% 10%, rgba(11, 135, 107, 0.09) 0%, transparent 65%),
+    radial-gradient(50% 45% at 88% 16%, rgba(34, 95, 230, 0.07) 0%, transparent 66%),
+    linear-gradient(180deg, rgba(238, 243, 245, 0.35) 0%, rgba(238, 243, 245, 0.82) 100%);
+}
+
+.glass-panel {
+  background: var(--glass-bg);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  transition: border-color 220ms ease, background-color 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-header {
+  background: var(--glass-header-bg);
+  box-shadow: inset 0 -1px 0 var(--loom-border);
+}
+
+.glass-sidebar {
+  background: var(--glass-bg);
+  box-shadow: inset -1px 0 0 var(--loom-border);
+}
+
+.glass-drawer {
+  background: var(--glass-drawer-bg);
+  box-shadow: var(--glass-rim), -24px 0 60px -18px rgba(0, 0, 0, 0.72);
+}
+
+.glass-hero-card {
+  background: linear-gradient(
+    160deg,
+    rgba(22, 42, 56, 0.68) 0%,
+    rgba(10, 20, 29, 0.80) 52%,
+    rgba(6, 13, 20, 0.88) 100%
+  );
+  border: 1px solid rgba(180, 224, 224, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(226, 250, 246, 0.22),
+    inset 0 0 0 1px rgba(75, 232, 196, 0.05),
+    0 28px 64px -26px rgba(0, 0, 0, 0.9);
+}
+
+.glass-btn-primary {
+  background: linear-gradient(135deg, #4BE8C4 0%, #37D4B9 55%, #56D5E0 100%);
+  color: #041510;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 26px -12px rgba(75, 232, 196, 0.65);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease, box-shadow 180ms ease;
+}
+
+.glass-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 14px 30px -10px rgba(75, 232, 196, 0.78);
+}
+
+.glass-btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  html:not(.software-gl) .glass-panel,
+  html:not(.software-gl) .glass-hero-card,
+  html:not(.software-gl) .glass-sidebar {
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  html:not(.software-gl) .glass-header,
+  html:not(.software-gl) .glass-drawer {
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+  }
+}
+
+/* Posture-aware subtle focus dimming on sidebar during Deep Investigation */
+[data-posture="deep_investigation"] .adaptive-dim-chrome {
+  opacity: 0.78;
+  transition: opacity 300ms ease;
+}
+
+[data-posture="deep_investigation"] .adaptive-dim-chrome:hover {
+  opacity: 1;
+}
+
+/* Subtle architectural woven loom hairline overlay */
+.loom-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(168, 210, 218, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(168, 210, 218, 0.048) 1px, transparent 1px);
+  background-size: 52px 52px;
+}
+
+.loom-grid-light {
+  background-image:
+    linear-gradient(to right, rgba(14, 27, 36, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(14, 27, 36, 0.04) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+/* Adaptive layout spacing helpers */
+.adaptive-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--loom-section-gap);
+}
+
+.adaptive-kpi-cell {
+  padding: var(--loom-card-pad-y) var(--loom-card-pad-x);
+}
+
+.adaptive-row-cell {
+  padding-top: var(--loom-row-pad-y);
+  padding-bottom: var(--loom-row-pad-y);
+}
+
+/* React Flow Signal Loom overrides */
+.react-flow__background {
+  background-color: transparent;
+}
+
+.react-flow__controls {
+  background: var(--loom-surface);
+  border: 1px solid var(--loom-border);
+  box-shadow: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: var(--loom-surface);
+  color: var(--loom-text);
+  border-bottom: 1px solid var(--loom-border);
+  fill: var(--loom-text);
+  width: 28px;
+  height: 28px;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--loom-elevated);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__minimap {
+  background: var(--loom-foundation);
+  border: 1px solid var(--loom-border);
+  border-radius: 6px;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(154, 173, 176, 0.24);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(154, 173, 176, 0.42);
+}
+
+/* Respect reduced motion strictly */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
