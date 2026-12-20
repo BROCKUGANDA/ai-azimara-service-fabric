@@ -46,12 +46,12 @@ See `.env.example` for all supported variables:
 ## Scripts
 
 ```bash
-npm install
+bun install --frozen-lockfile   # npm install fails on dependency resolution; the lockfile is bun
 npm run test        # Run pure-domain unit tests (node:test via tsx)
 npm run lint        # TypeScript strict typecheck (tsc --noEmit)
 npm run lint:rules  # Lint firestore.rules with @firebase/eslint-plugin-security-rules
 npm run build       # Production Vite build
-npm run dev         # Express + Vite middleware dev server on port 3000
+npm run dev         # Express + Vite middleware dev server on port 3000 (use PORT=3100 if 3000 is taken)
 ```
 
 ## Documentation
