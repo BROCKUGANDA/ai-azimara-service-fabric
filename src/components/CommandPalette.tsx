@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace, type ProviderRoute } from '../context/WorkspaceContext';
+import { isProviderRole } from '../domain/governance';
 
 interface PaletteItem {
   id: string;
@@ -48,10 +49,13 @@ export const CommandPalette: React.FC = () => {
     commandOpen,
     setCommandOpen,
     state,
+    activeRole,
+    isDemoSession,
     setSurface,
     setProviderRoute,
     openCase,
   } = useWorkspace();
+  const canUseProviderConsole = isDemoSession || isProviderRole(activeRole);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -66,28 +70,39 @@ export const CommandPalette: React.FC = () => {
 
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];
-    for (const n of NAV_ITEMS) {
+    if (canUseProviderConsole) {
+      for (const n of NAV_ITEMS) {
+        list.push({
+          id: `nav-${n.route}`,
+          group: 'Navigation',
+          label: n.label,
+          meta: n.meta,
+          icon: 'nav',
+          run: () => {
+            setSurface('provider');
+            setProviderRoute(n.route);
+          },
+        });
+      }
       list.push({
-        id: `nav-${n.route}`,
+        id: 'nav-portal',
         group: 'Navigation',
-        label: n.label,
-        meta: n.meta,
+        label: 'Enterprise Customer Portal',
+        meta: 'Switch to client-scoped porcelain interface',
         icon: 'nav',
-        run: () => {
-          setSurface('provider');
-          setProviderRoute(n.route);
-        },
+        run: () => setSurface('portal'),
+      });
+    } else {
+      list.push({
+        id: 'nav-portal-requests',
+        group: 'Navigation',
+        label: 'My Requests',
+        meta: 'Open customer portal requests',
+        icon: 'case',
+        run: () => setSurface('portal'),
       });
     }
-    list.push({
-      id: 'nav-portal',
-      group: 'Navigation',
-      label: 'Enterprise Customer Portal',
-      meta: 'Switch to client-scoped porcelain interface',
-      icon: 'nav',
-      run: () => setSurface('portal'),
-    });
-    if (state) {
+    if (state && canUseProviderConsole) {
       for (const c of state.cases) {
         list.push({
           id: `case-${c.id}`,
@@ -143,7 +158,7 @@ export const CommandPalette: React.FC = () => {
     return list
       .filter((it) => it.label.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))
       .slice(0, 16);
-  }, [state, query, setSurface, setProviderRoute, openCase]);
+  }, [state, query, setSurface, setProviderRoute, openCase, canUseProviderConsole]);
 
   useEffect(() => {
     setActiveIndex(0);

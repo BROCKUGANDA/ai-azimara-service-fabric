@@ -14,6 +14,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { AGENT_DIRECTORY } from '../data/seedData';
 import { ExecutionModeTag } from './EpistemicBadge';
 import { sanitizeHref } from '../domain/integrity';
+import { hasPermission } from '../domain/governance';
 import { fetchLiveComposioAccounts } from '../lib/apiClient';
 
 // ============================================================================
@@ -116,11 +117,13 @@ export const AgentWorkforceView: React.FC = () => {
 // RESEARCH INTELLIGENCE (TAVILY)
 // ============================================================================
 export const ResearchIntelligenceView: React.FC = () => {
-  const { state, runtime, executionMode, busyAction, runResearchQuery, openCase } = useWorkspace();
-  const [caseId, setCaseId] = useState(state?.cases[0]?.id ?? 'case-nordgrid');
+  const { state, activeRole, runtime, executionMode, busyAction, runResearchQuery, openCase } = useWorkspace();
+  const [caseId, setCaseId] = useState(state?.cases[0]?.id ?? '');
   const [query, setQuery] = useState('');
 
   if (!state) return null;
+  const effectiveCaseId = state.cases.some((c) => c.id === caseId) ? caseId : (state.cases[0]?.id ?? '');
+  const canResearch = hasPermission(activeRole, 'research.run');
 
   return (
     <div className="space-y-5">
@@ -134,47 +137,54 @@ export const ResearchIntelligenceView: React.FC = () => {
         <ExecutionModeTag mode={executionMode} />
       </div>
 
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const res = await runResearchQuery(caseId, query);
-          if (res) setQuery('');
-        }}
-        className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 flex flex-wrap items-center gap-2"
-      >
-        <select
-          aria-label="Link research to case"
-          value={caseId}
-          onChange={(e) => setCaseId(e.target.value)}
-          className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-2 text-xs"
+      {canResearch && effectiveCaseId ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const res = await runResearchQuery(effectiveCaseId, query);
+            if (res) setQuery('');
+          }}
+          className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 flex flex-wrap items-center gap-2"
         >
-          {state.cases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} · {c.subjectEntity || c.title.slice(0, 24)}</option>)}
-        </select>
-        <input
-          type="text"
-          aria-label="External web research query"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="e.g. NordGrid Cloud AG ISO 27001 certification status and public incidents"
-          className="flex-1 min-w-[260px] bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-3 py-2 text-xs"
-        />
-        <button
-          type="submit"
-          disabled={busyAction === 'research'}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60"
-        >
-          <Search className="w-3.5 h-3.5" />
-          {busyAction === 'research' ? 'Searching...' : 'Run Search'}
-        </button>
-        <button
-          type="button"
-          disabled={busyAction === 'research'}
-          onClick={() => void runResearchQuery(caseId, query || 'NordGrid Cloud AG security trust profile', 'live')}
-          className="px-3 py-2 text-xs font-medium rounded border border-[var(--loom-border)] hover:bg-[var(--loom-surface)]"
-        >
-          Test Live Tavily
-        </button>
-      </form>
+          <select
+            aria-label="Link research to case"
+            value={effectiveCaseId}
+            onChange={(e) => setCaseId(e.target.value)}
+            className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-2 text-xs"
+          >
+            {state.cases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} · {c.subjectEntity || c.title.slice(0, 24)}</option>)}
+          </select>
+          <input
+            type="text"
+            aria-label="External web research query"
+            maxLength={400}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. NordGrid Cloud AG ISO 27001 certification status and public incidents"
+            className="flex-1 min-w-[260px] bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-3 py-2 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={busyAction === 'research'}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60"
+          >
+            <Search className="w-3.5 h-3.5" />
+            {busyAction === 'research' ? 'Searching...' : 'Run Search'}
+          </button>
+          <button
+            type="button"
+            disabled={busyAction === 'research'}
+            onClick={() => void runResearchQuery(effectiveCaseId, query || 'NordGrid Cloud AG security trust profile', 'live')}
+            className="px-3 py-2 text-xs font-medium rounded border border-[var(--loom-border)] hover:bg-[var(--loom-surface)] disabled:opacity-60"
+          >
+            Test Live Tavily
+          </button>
+        </form>
+      ) : (
+        <div className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 text-xs text-[var(--loom-text-muted)]">
+          {canResearch ? 'Create a case before running research.' : 'Read-only role: research execution is restricted.'}
+        </div>
+      )}
 
       <div className="space-y-4">
         {state.research.map((rec) => {
@@ -214,7 +224,7 @@ export const ResearchIntelligenceView: React.FC = () => {
                     </div>
                     <div className="text-right font-mono text-[10px] text-[var(--loom-text-muted)] shrink-0 tabular-nums">
                       <div>{Math.round(cit.relevanceScore * 100)}% rel</div>
-                      <div>{cit.retrievedAt.slice(0, 10)}</div>
+                      <div>{(cit.retrievedAt ?? '').slice(0, 10)}</div>
                     </div>
                   </div>
                 ))}
@@ -231,11 +241,14 @@ export const ResearchIntelligenceView: React.FC = () => {
 // INTEGRATIONS (COMPOSIO + DEAD-LETTER RECOVERY)
 // ============================================================================
 export const IntegrationsView: React.FC = () => {
-  const { state, runtime, toggleSandboxConnector, recoverFailedIntegration, pushToast, openCase } = useWorkspace();
+  const { state, activeRole, runtime, toggleSandboxConnector, recoverFailedIntegration, pushToast, openCase } = useWorkspace();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [testingLive, setTestingLive] = useState(false);
+  const [busyIntegrationId, setBusyIntegrationId] = useState<string | null>(null);
+  const [recoveringReceiptId, setRecoveringReceiptId] = useState<string | null>(null);
 
   if (!state) return null;
+  const canManage = hasPermission(activeRole, 'integrations.manage');
 
   const testLiveComposio = async () => {
     setTestingLive(true);
@@ -300,10 +313,24 @@ export const IntegrationsView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void toggleSandboxConnector(intg.id)}
-                    className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--loom-border)] hover:bg-[var(--loom-surface)] whitespace-nowrap"
+                    disabled={!canManage || busyIntegrationId === intg.id}
+                    title={!canManage ? 'Your role cannot manage integrations' : undefined}
+                    onClick={async () => {
+                      if (!canManage || busyIntegrationId === intg.id) return;
+                      setBusyIntegrationId(intg.id);
+                      try {
+                        await toggleSandboxConnector(intg.id);
+                      } finally {
+                        setBusyIntegrationId(null);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--loom-border)] hover:bg-[var(--loom-surface)] whitespace-nowrap disabled:opacity-60"
                   >
-                    {intg.connectionStatus === 'sandbox_simulated' ? 'Disable Sandbox' : 'Enable Simulated Sandbox'}
+                    {busyIntegrationId === intg.id
+                      ? 'Updating…'
+                      : intg.connectionStatus === 'sandbox_simulated'
+                        ? 'Disable Sandbox'
+                        : 'Enable Simulated Sandbox'}
                   </button>
                   <button
                     type="button"
@@ -353,11 +380,21 @@ export const IntegrationsView: React.FC = () => {
                         {(rec.status === 'dead_letter' || rec.status === 'failed') && (
                           <button
                             type="button"
-                            onClick={() => void recoverFailedIntegration(intg.id, rec.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap shrink-0"
+                            disabled={!canManage || recoveringReceiptId === rec.id}
+                            title={!canManage ? 'Your role cannot recover integrations' : undefined}
+                            onClick={async () => {
+                              if (!canManage || recoveringReceiptId === rec.id) return;
+                              setRecoveringReceiptId(rec.id);
+                              try {
+                                await recoverFailedIntegration(intg.id, rec.id);
+                              } finally {
+                                setRecoveringReceiptId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap shrink-0 disabled:opacity-60"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
-                            Reconnect Sandbox & Resume
+                            {recoveringReceiptId === rec.id ? 'Resuming…' : 'Reconnect Sandbox & Resume'}
                           </button>
                         )}
                       </div>

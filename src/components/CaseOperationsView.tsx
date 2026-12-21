@@ -25,8 +25,8 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { VerifiedWorkGraph } from './VerifiedWorkGraph';
 import { CaseStatusIndicator, EpistemicIndicator, ExecutionModeTag } from './EpistemicBadge';
 import { CASE_STATUS_LABELS, CASE_STATUS_ORDER, getAllowedNextStatuses } from '../domain/caseStateMachine';
-import { evaluateCaseSla, formatDurationMinutes } from '../domain/sla';
-import { hasPermission } from '../domain/governance';
+import { evaluateCaseSla, formatDurationMinutes, resolveSlaPolicy } from '../domain/sla';
+import { hasPermission, isProviderRole } from '../domain/governance';
 import { sanitizeHref } from '../domain/integrity';
 import { uploadAndHashEvidence, type UploadedEvidenceHash } from '../lib/apiClient';
 import type { CasePriority, CaseStatus, EvidenceRecord } from '../domain/types';
@@ -38,6 +38,7 @@ export const CaseOperationsView: React.FC = () => {
   const {
     state,
     activeRole,
+    activeClientOrgId,
     actorName,
     executionMode,
     selectedCaseId,
@@ -101,6 +102,15 @@ export const CaseOperationsView: React.FC = () => {
     }
   }, [selectedCaseId]);
 
+  useEffect(() => {
+    if (!showNewModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNewModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showNewModal]);
+
   const filteredCases = useMemo(() => {
     if (!state) return [];
     const q = search.trim().toLowerCase();
@@ -121,6 +131,13 @@ export const CaseOperationsView: React.FC = () => {
   }, [state, search, statusFilter, priorityFilter, queueView, actorName]);
 
   if (!state) return null;
+
+  const effectiveNcClientId = state.clients.some((c) => c.id === ncClientId)
+    ? ncClientId
+    : (state.clients[0]?.id ?? '');
+  const effectiveNcServiceId = state.services.some((s) => s.id === ncServiceId)
+    ? ncServiceId
+    : (state.services[0]?.id ?? '');
 
   const activeCase = selectedCaseId ? state.cases.find((c) => c.id === selectedCaseId) ?? null : null;
 
@@ -144,10 +161,14 @@ export const CaseOperationsView: React.FC = () => {
       setNcError('Provide a case title (min 4 characters) and description (min 10 characters).');
       return;
     }
+    if (!effectiveNcClientId || !effectiveNcServiceId) {
+      setNcError('Select a valid client organization and service offering.');
+      return;
+    }
     setNcError('');
     const created = await submitServiceRequest({
-      clientOrgId: ncClientId,
-      serviceId: ncServiceId,
+      clientOrgId: effectiveNcClientId,
+      serviceId: effectiveNcServiceId,
       title: ncTitle,
       subjectEntity: ncSubject,
       description: ncDescription,
@@ -165,6 +186,8 @@ export const CaseOperationsView: React.FC = () => {
       setNcOutcome('');
       setNcUploaded(null);
       setDetailTab('graph');
+    } else {
+      setNcError('Case could not be created. Check the form details or permissions and try again.');
     }
   };
 
@@ -174,7 +197,7 @@ export const CaseOperationsView: React.FC = () => {
   if (activeCase) {
     const client = state.clients.find((cl) => cl.id === activeCase.clientOrgId);
     const service = state.services.find((s) => s.id === activeCase.serviceId);
-    const policy = state.slaPolicies.find((p) => p.id === activeCase.slaPolicyId) ?? state.slaPolicies[0];
+    const policy = resolveSlaPolicy(state.slaPolicies, activeCase.slaPolicyId);
     const sla = evaluateCaseSla({
       createdAt: activeCase.createdAt,
       priority: activeCase.priority,
@@ -190,6 +213,31 @@ export const CaseOperationsView: React.FC = () => {
     const allowedNext = getAllowedNextStatuses(activeCase.status);
     const currentStepIdx = Math.max(0, CASE_STATUS_ORDER.indexOf(activeCase.status));
     const isBusyOrch = busyAction === `orchestrate:${activeCase.id}`;
+    const isBusyDeliverable = busyAction === `deliverable:${activeCase.id}`;
+    const canRunAgents = hasPermission(activeRole, 'agents.run');
+    const canTransition = hasPermission(activeRole, 'cases.transition');
+    const canUploadEvidence = hasPermission(activeRole, 'evidence.upload');
+    const canResearch = hasPermission(activeRole, 'research.run');
+    const preExecutionStatuses: CaseStatus[] = [
+      'NEW',
+      'TRIAGE',
+      'INFORMATION_REQUIRED',
+      'READY_FOR_PLAN',
+      'PLAN_REVIEW',
+      'AWAITING_APPROVAL',
+      'BLOCKED',
+      'ESCALATED',
+      'FAILED',
+      'REOPENED',
+    ];
+    const canRunPipeline = canRunAgents && preExecutionStatuses.includes(activeCase.status);
+    const hasPendingDeliverable = state.deliverables.some(
+      (d) => d.caseId === activeCase.id && d.status === 'awaiting_acceptance',
+    );
+    const canGenerateReport =
+      canTransition &&
+      ['VERIFICATION', 'DELIVERED', 'AWAITING_CUSTOMER_ACCEPTANCE'].includes(activeCase.status) &&
+      !hasPendingDeliverable;
 
     const tabs: Array<{ id: DetailTab; label: string; count?: number }> = [
       { id: 'graph', label: 'Work Graph', count: caseNodes.length },
@@ -254,7 +302,8 @@ export const CaseOperationsView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={isBusyOrch}
+                disabled={isBusyOrch || !canRunPipeline}
+                title={!canRunAgents ? 'Your role cannot run agents' : !canRunPipeline ? 'Pipeline is available only before execution starts' : undefined}
                 onClick={() => void runOrchestratorPipeline(activeCase.id)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] disabled:opacity-60 whitespace-nowrap"
               >
@@ -265,7 +314,8 @@ export const CaseOperationsView: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={isBusyOrch}
+                disabled={isBusyOrch || !canRunPipeline}
+                title={!canRunPipeline ? 'Pipeline is available only before execution starts' : undefined}
                 onClick={() => void runOrchestratorPipeline(activeCase.id, 'live')}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] disabled:opacity-60 whitespace-nowrap"
               >
@@ -274,11 +324,21 @@ export const CaseOperationsView: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={isBusyDeliverable || !canGenerateReport}
+                title={
+                  !canTransition
+                    ? 'Your role cannot publish deliverables'
+                    : hasPendingDeliverable
+                      ? 'A deliverable is already awaiting customer response'
+                      : !canGenerateReport
+                        ? 'Available from Verification, Delivered, or Awaiting Acceptance'
+                        : undefined
+                }
                 onClick={() => void generateDeliverableReport(activeCase.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] disabled:opacity-60 whitespace-nowrap"
               >
                 <FileText className="w-3.5 h-3.5" />
-                Generate Final Report
+                {isBusyDeliverable ? 'Publishing...' : 'Generate Final Report'}
               </button>
             </div>
           </div>
@@ -532,19 +592,24 @@ export const CaseOperationsView: React.FC = () => {
                   <option value="technical_doc">Technical doc</option>
                   <option value="screenshot">Screenshot</option>
                 </select>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[var(--loom-elevated)] text-[var(--loom-text)] cursor-pointer hover:opacity-90">
-                  <FileUp className="w-3.5 h-3.5" />
-                  {uploading ? 'Hashing...' : 'Upload & Hash File'}
-                  <input
-                    type="file"
-                    className="sr-only"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      void handleFileUpload(file, (res) => void attachEvidence(activeCase.id, res, uploadCategory));
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                {canUploadEvidence ? (
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[var(--loom-elevated)] text-[var(--loom-text)] cursor-pointer hover:opacity-90">
+                    <FileUp className="w-3.5 h-3.5" />
+                    {uploading ? 'Hashing...' : 'Upload & Hash File'}
+                    <input
+                      type="file"
+                      className="sr-only"
+                      disabled={uploading}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        void handleFileUpload(file, (res) => void attachEvidence(activeCase.id, res, uploadCategory));
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                ) : (
+                  <span className="text-[11px] text-[var(--loom-text-muted)]">Read-only role: upload restricted</span>
+                )}
               </div>
             </div>
             <div className="divide-y divide-[var(--loom-border)]">
@@ -582,30 +647,37 @@ export const CaseOperationsView: React.FC = () => {
 
         {detailTab === 'research' && (
           <div className="space-y-4">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const res = await runResearchQuery(activeCase.id, researchQuery);
-                if (res) setResearchQuery('');
-              }}
-              className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 flex flex-wrap items-center gap-2"
-            >
-              <input
-                type="text"
-                aria-label="Tavily research query"
-                value={researchQuery}
-                onChange={(e) => setResearchQuery(e.target.value)}
-                placeholder={`Search public records for ${activeCase.subjectEntity || activeCase.title} via Tavily…`}
-                className="flex-1 min-w-[240px] bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-3 py-2 text-xs text-[var(--loom-text)]"
-              />
-              <button
-                type="submit"
-                disabled={busyAction === 'research'}
-                className="px-3.5 py-2 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] disabled:opacity-60 whitespace-nowrap"
+            {canResearch ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const res = await runResearchQuery(activeCase.id, researchQuery);
+                  if (res) setResearchQuery('');
+                }}
+                className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 flex flex-wrap items-center gap-2"
               >
-                {busyAction === 'research' ? 'Searching...' : 'Run Tavily Search'}
-              </button>
-            </form>
+                <input
+                  type="text"
+                  aria-label="Tavily research query"
+                  maxLength={400}
+                  value={researchQuery}
+                  onChange={(e) => setResearchQuery(e.target.value)}
+                  placeholder={`Search public records for ${activeCase.subjectEntity || activeCase.title} via Tavily…`}
+                  className="flex-1 min-w-[240px] bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-3 py-2 text-xs text-[var(--loom-text)]"
+                />
+                <button
+                  type="submit"
+                  disabled={busyAction === 'research'}
+                  className="px-3.5 py-2 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {busyAction === 'research' ? 'Searching...' : 'Run Tavily Search'}
+                </button>
+              </form>
+            ) : (
+              <p className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-4 text-xs text-[var(--loom-text-muted)]">
+                Read-only role: research execution is restricted.
+              </p>
+            )}
             <div className="space-y-3">
               {caseResearch.map((rec) => (
                 <div key={rec.id} className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg p-5 space-y-3">
@@ -646,7 +718,25 @@ export const CaseOperationsView: React.FC = () => {
             {caseApprovals.length === 0 ? (
               <p className="p-5 text-xs text-[var(--loom-text-muted)]">No approval gates staged for this case.</p>
             ) : (
-              caseApprovals.map((ap) => (
+              caseApprovals.map((ap) => {
+                const approvalExpired = Date.parse(ap.expiresAt) < Date.now();
+                const approvalExecuted =
+                  Boolean(ap.executedAt) ||
+                  Boolean(ap.executionReceiptId) ||
+                  state.integrations.some((i) =>
+                    i.executions.some(
+                      (e) => e.approvalId === ap.id && e.status !== 'failed' && e.status !== 'dead_letter',
+                    ),
+                  );
+                const canDecideApproval =
+                  ap.requiredAuthority.includes(activeRole) &&
+                  hasPermission(activeRole, isProviderRole(activeRole) ? 'approvals.decide_provider' : 'approvals.decide_client') &&
+                  (isProviderRole(activeRole) || activeClientOrgId === ap.clientOrgId);
+                const canExecuteApproval =
+                  hasPermission(activeRole, 'agents.run') &&
+                  !approvalExpired &&
+                  !approvalExecuted;
+                return (
                 <div key={ap.id} className="p-5 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -665,10 +755,10 @@ export const CaseOperationsView: React.FC = () => {
                             : 'text-[var(--loom-danger)]'
                       }`}
                     >
-                      {ap.status.replace('_', ' ')}
+                      {approvalExecuted ? 'executed' : approvalExpired && ap.status === 'pending' ? 'expired' : ap.status.replace('_', ' ')}
                     </span>
                   </div>
-                  {ap.status === 'pending' && (
+                  {ap.status === 'pending' && canDecideApproval && !approvalExpired && (
                     <div className="flex flex-wrap items-center gap-2 pt-2">
                       <input
                         type="text"
@@ -695,19 +785,32 @@ export const CaseOperationsView: React.FC = () => {
                       </button>
                     </div>
                   )}
-                  {ap.status === 'approved' && (
+                  {ap.status === 'pending' && !canDecideApproval && (
+                    <p className="text-[11px] text-[var(--loom-text-muted)] pt-2">
+                      Awaiting decision by an authorized role: {ap.requiredAuthority.join(', ')}.
+                    </p>
+                  )}
+                  {ap.status === 'approved' && !approvalExecuted && !approvalExpired && (
                     <button
                       type="button"
-                      disabled={busyAction === `exec:${ap.id}`}
+                      disabled={busyAction === `exec:${ap.id}` || !canExecuteApproval}
+                      title={!canExecuteApproval ? 'Your role cannot execute approved tools' : undefined}
                       onClick={() => void executeApprovedTool(ap.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#83AFFF] text-[#091220] hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#83AFFF] text-[#091220] hover:opacity-90 disabled:opacity-60"
                     >
                       <Play className="w-3.5 h-3.5" />
                       Execute via Composio ({executionMode === 'live' ? 'Live' : 'Simulated Sandbox'})
                     </button>
                   )}
+                  {ap.status === 'approved' && approvalExecuted && (
+                    <p className="text-[11px] text-[var(--loom-accent)]">Execution receipt recorded; duplicate side effects are blocked.</p>
+                  )}
+                  {ap.status === 'approved' && !approvalExecuted && approvalExpired && (
+                    <p className="text-[11px] text-[var(--loom-danger)]">Approval expired before execution; request re-approval.</p>
+                  )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -828,14 +931,16 @@ export const CaseOperationsView: React.FC = () => {
             {filteredCases.length} of {state.cases.length} service cases · 16-state validated lifecycle
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowNewModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          New Case
-        </button>
+        {hasPermission(activeRole, 'cases.create') && (
+          <button
+            type="button"
+            onClick={() => setShowNewModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            New Case
+          </button>
+        )}
       </div>
 
       {/* Filters & view switcher */}
@@ -1012,7 +1117,7 @@ export const CaseOperationsView: React.FC = () => {
               <tbody className="divide-y divide-[var(--loom-border)]">
                 {filteredCases.map((c) => {
                   const cli = state.clients.find((cl) => cl.id === c.clientOrgId);
-                  const pol = state.slaPolicies.find((p) => p.id === c.slaPolicyId) ?? state.slaPolicies[0];
+                  const pol = resolveSlaPolicy(state.slaPolicies, c.slaPolicyId);
                   const sla = evaluateCaseSla({
                     createdAt: c.createdAt,
                     priority: c.priority,
@@ -1089,13 +1194,13 @@ export const CaseOperationsView: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="nc-client" className="block text-xs text-[var(--loom-text-muted)] mb-1">Client organization</label>
-                  <select id="nc-client" value={ncClientId} onChange={(e) => setNcClientId(e.target.value)} className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs">
+                  <select id="nc-client" value={effectiveNcClientId} onChange={(e) => setNcClientId(e.target.value)} className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs">
                     {state.clients.map((cl) => <option key={cl.id} value={cl.id}>{cl.name}</option>)}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="nc-service" className="block text-xs text-[var(--loom-text-muted)] mb-1">Service offering</label>
-                  <select id="nc-service" value={ncServiceId} onChange={(e) => setNcServiceId(e.target.value)} className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs">
+                  <select id="nc-service" value={effectiveNcServiceId} onChange={(e) => setNcServiceId(e.target.value)} className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs">
                     {state.services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
@@ -1151,8 +1256,8 @@ export const CaseOperationsView: React.FC = () => {
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => setShowNewModal(false)} className="px-3 py-1.5 text-xs rounded border border-[var(--loom-border)]">Cancel</button>
-                <button type="submit" disabled={uploading} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411]">
-                  Create Case
+                <button type="submit" disabled={uploading || busyAction === 'case:create'} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60">
+                  {uploading ? 'Hashing...' : 'Create Case'}
                 </button>
               </div>
             </form>

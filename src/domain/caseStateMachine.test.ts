@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canTransitionCase,
+  findTransitionPath,
   getAllowedNextStatuses,
   validateAndBuildTransition,
 } from './caseStateMachine';
@@ -53,4 +54,41 @@ test('requires non-empty audit reason and returns transition record', () => {
 test('reopening from CLOSED or CANCELLED is allowed for governance recovery', () => {
   assert.deepEqual(getAllowedNextStatuses('CLOSED'), ['REOPENED']);
   assert.deepEqual(getAllowedNextStatuses('CANCELLED'), ['REOPENED']);
+});
+
+test('findTransitionPath builds shortest valid paths and rejects impossible ones', () => {
+  assert.deepEqual(findTransitionPath('NEW', 'AWAITING_APPROVAL'), ['ESCALATED', 'AWAITING_APPROVAL']);
+  assert.deepEqual(findTransitionPath('NEW', 'AWAITING_APPROVAL', ['ESCALATED', 'CANCELLED', 'BLOCKED']), [
+    'TRIAGE',
+    'READY_FOR_PLAN',
+    'PLAN_REVIEW',
+    'AWAITING_APPROVAL',
+  ]);
+  assert.deepEqual(findTransitionPath('FAILED', 'VERIFICATION'), ['EXECUTING', 'VERIFICATION']);
+  assert.deepEqual(findTransitionPath('VERIFICATION', 'VERIFICATION'), []);
+  assert.equal(findTransitionPath('CLOSED', 'NEW'), null);
+});
+
+test('validateAndBuildTransition rejects unknown statuses and trims actor identity', () => {
+  const unknown = validateAndBuildTransition({
+    from: 'NOT_A_STATUS' as never,
+    to: 'TRIAGE',
+    actorId: 'u-1',
+    actorName: 'Amara',
+    reason: 'test',
+  });
+  assert.equal(unknown.ok, false);
+  const valid = validateAndBuildTransition({
+    from: 'NEW',
+    to: 'TRIAGE',
+    actorId: '  u-1  ',
+    actorName: '  Amara  ',
+    reason: '  Intake routed  ',
+  });
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.record.actorId, 'u-1');
+    assert.equal(valid.record.actorName, 'Amara');
+    assert.equal(valid.record.reason, 'Intake routed');
+  }
 });

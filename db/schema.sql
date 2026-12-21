@@ -496,3 +496,47 @@ CREATE INDEX idx_audit_tenant_time ON audit_events(tenant_id, created_at);
 ALTER TABLE service_cases ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_cases ON service_cases
   USING (tenant_id = current_setting('app.tenant_id', true)::uuid);
+
+-- Harden every tenant-scoped table: bind app.tenant_id (and optionally app.client_org_id)
+-- per transaction. Unset context denies all rows (fail closed).
+DO $$
+DECLARE
+  t record;
+  has_client_scope boolean;
+BEGIN
+  FOR t IN
+    SELECT c.table_name
+    FROM information_schema.columns c
+    WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id'
+  LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t.table_name);
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns c
+      WHERE c.table_schema = 'public' AND c.table_name = t.table_name AND c.column_name = 'client_org_id'
+    ) INTO has_client_scope;
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_%I ON %I', t.table_name, t.table_name);
+    IF has_client_scope THEN
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation_%I ON %I USING (
+           tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+           AND (nullif(current_setting(''app.client_org_id'', true), '''') IS NULL
+                OR client_org_id::text = current_setting(''app.client_org_id'', true))
+         ) WITH CHECK (
+           tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+           AND (nullif(current_setting(''app.client_org_id'', true), '''') IS NULL
+                OR client_org_id::text = current_setting(''app.client_org_id'', true))
+         )',
+        t.table_name, t.table_name
+      );
+    ELSE
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation_%I ON %I USING (
+           tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+         ) WITH CHECK (
+           tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+         )',
+        t.table_name, t.table_name
+      );
+    END IF;
+  END LOOP;
+END $$;

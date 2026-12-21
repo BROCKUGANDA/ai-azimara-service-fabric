@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { EpistemicIndicator } from './EpistemicBadge';
-import { ROLE_LABELS, hasPermission, type Permission } from '../domain/governance';
+import { ROLE_LABELS, hasPermission, isProviderRole, type Permission } from '../domain/governance';
 import { uploadAndHashEvidence } from '../lib/apiClient';
 import type { EvidenceRecord, UserRole } from '../domain/types';
 
@@ -19,9 +19,10 @@ import type { EvidenceRecord, UserRole } from '../domain/types';
 // APPROVAL CENTER
 // ============================================================================
 export const ApprovalCenterView: React.FC = () => {
-  const { state, executionMode, busyAction, decideApproval, executeApprovedTool, openCase } = useWorkspace();
+  const { state, activeRole, activeClientOrgId, executionMode, busyAction, decideApproval, executeApprovedTool, openCase } = useWorkspace();
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'decided'>('all');
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [decidingId, setDecidingId] = useState<string | null>(null);
 
   if (!state) return null;
 
@@ -66,6 +67,30 @@ export const ApprovalCenterView: React.FC = () => {
           list.map((ap) => {
             const linkedCase = state.cases.find((c) => c.id === ap.caseId);
             const isExecBusy = busyAction === `exec:${ap.id}`;
+            const isDeciding = decidingId === ap.id;
+            const expired = Date.parse(ap.expiresAt) < Date.now();
+            const executed =
+              Boolean(ap.executedAt) ||
+              Boolean(ap.executionReceiptId) ||
+              state.integrations.some((i) =>
+                i.executions.some(
+                  (e) => e.approvalId === ap.id && e.status !== 'failed' && e.status !== 'dead_letter',
+                ),
+              );
+            const canDecide =
+              ap.requiredAuthority.includes(activeRole) &&
+              hasPermission(activeRole, isProviderRole(activeRole) ? 'approvals.decide_provider' : 'approvals.decide_client') &&
+              (isProviderRole(activeRole) || activeClientOrgId === ap.clientOrgId);
+            const canExecute = hasPermission(activeRole, 'agents.run') && !expired && !executed;
+            const runDecision = async (decision: 'approved' | 'rejected' | 'changes_requested') => {
+              if (isDeciding) return;
+              setDecidingId(ap.id);
+              try {
+                await decideApproval(ap.id, decision, reasons[ap.id] ?? '');
+              } finally {
+                setDecidingId(null);
+              }
+            };
             return (
               <div key={ap.id} className="p-5 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -115,11 +140,12 @@ export const ApprovalCenterView: React.FC = () => {
                   <span>Evidence refs: {ap.supportingEvidenceRefs.length}</span>
                 </div>
 
-                {ap.status === 'pending' && (
+                {ap.status === 'pending' && canDecide && !expired && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <input
                       type="text"
                       aria-label={`Approval decision reason for ${ap.title}`}
+                      maxLength={2000}
                       value={reasons[ap.id] ?? ''}
                       onChange={(e) => setReasons((prev) => ({ ...prev, [ap.id]: e.target.value }))}
                       placeholder="Decision rationale (required for reject or changes requested)…"
@@ -127,44 +153,66 @@ export const ApprovalCenterView: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => void decideApproval(ap.id, 'approved', reasons[ap.id] ?? '')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap"
+                      disabled={isDeciding}
+                      onClick={() => void runDecision('approved')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] disabled:opacity-60 whitespace-nowrap"
                     >
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      Approve
+                      {isDeciding ? 'Recording…' : 'Approve'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => void decideApproval(ap.id, 'changes_requested', reasons[ap.id] ?? '')}
-                      className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--loom-border)] text-[var(--loom-warn)] whitespace-nowrap"
+                      disabled={isDeciding}
+                      onClick={() => void runDecision('changes_requested')}
+                      className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--loom-border)] text-[var(--loom-warn)] whitespace-nowrap disabled:opacity-60"
                     >
                       Request Changes
                     </button>
                     <button
                       type="button"
-                      onClick={() => void decideApproval(ap.id, 'rejected', reasons[ap.id] ?? '')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded border border-[#F07870]/50 text-[var(--loom-danger)] whitespace-nowrap"
+                      disabled={isDeciding}
+                      onClick={() => void runDecision('rejected')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded border border-[#F07870]/50 text-[var(--loom-danger)] whitespace-nowrap disabled:opacity-60"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       Reject
                     </button>
                   </div>
                 )}
+                {ap.status === 'pending' && !canDecide && (
+                  <p className="text-[11px] text-[var(--loom-text-muted)] pt-1">
+                    Awaiting decision by an authorized role ({ap.requiredAuthority.map((r) => ROLE_LABELS[r]).join(', ')}).
+                  </p>
+                )}
+                {ap.status === 'pending' && canDecide && expired && (
+                  <p className="text-[11px] text-[var(--loom-danger)] pt-1">Approval request expired; re-run the plan to issue a fresh gate.</p>
+                )}
 
-                {ap.status === 'approved' && (
+                {ap.status === 'approved' && !executed && !expired && (
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <span className="text-xs text-[var(--loom-accent)]">
                       Approved by {ap.decidedBy} — {ap.decisionReason}
                     </span>
                     <button
                       type="button"
-                      disabled={isExecBusy}
+                      disabled={isExecBusy || !canExecute}
+                      title={!canExecute ? 'Your role cannot execute approved tools' : undefined}
                       onClick={() => void executeApprovedTool(ap.id)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#83AFFF] text-[#091220] hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
                     >
                       <Play className="w-3.5 h-3.5" />
                       {isExecBusy ? 'Executing...' : `Execute via Composio (${executionMode === 'live' ? 'Live' : 'Simulated'})`}
                     </button>
+                  </div>
+                )}
+                {ap.status === 'approved' && executed && (
+                  <div className="text-xs text-[var(--loom-accent)] pt-1">
+                    Executed — verified receipt recorded; duplicate side effects are blocked.
+                  </div>
+                )}
+                {ap.status === 'approved' && !executed && expired && (
+                  <div className="text-xs text-[var(--loom-danger)] pt-1">
+                    Approval expired before execution; request re-approval before invoking external tools.
                   </div>
                 )}
 
@@ -189,14 +237,20 @@ export const EvidenceVaultView: React.FC = () => {
   const { state, activeRole, actorName, attachEvidence, verifyEvidenceItem, pushToast } = useWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(state?.evidence[0]?.id ?? null);
   const [clientFilter, setClientFilter] = useState<string>('all');
-  const [uploadCaseId, setUploadCaseId] = useState<string>(state?.cases[0]?.id ?? 'case-nordgrid');
+  const [uploadCaseId, setUploadCaseId] = useState<string>(state?.cases[0]?.id ?? '');
   const [uploadCat, setUploadCat] = useState<EvidenceRecord['category']>('iso_certificate');
   const [verifyNote, setVerifyNote] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
   if (!state) return null;
 
+  const effectiveUploadCaseId = state.cases.some((c) => c.id === uploadCaseId)
+    ? uploadCaseId
+    : (state.cases[0]?.id ?? '');
   const docs = state.evidence.filter((e) => clientFilter === 'all' || e.clientOrgId === clientFilter);
   const selected = docs.find((d) => d.id === selectedId) ?? docs[0] ?? null;
+  const canUpload = hasPermission(activeRole, 'evidence.upload');
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(docs, null, 2)], { type: 'application/json' });
@@ -204,8 +258,10 @@ export const EvidenceVaultView: React.FC = () => {
     const a = document.createElement('a');
     a.href = url;
     a.download = 'azimara-evidence-manifest.json';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     pushToast('info', 'Evidence manifest exported');
   };
 
@@ -240,50 +296,60 @@ export const EvidenceVaultView: React.FC = () => {
       </div>
 
       {/* Upload bar */}
-      <div className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg px-4 py-3 flex flex-wrap items-center gap-3">
-        <span className="text-xs text-[var(--loom-text-muted)]">Ingest artifact:</span>
-        <select
-          aria-label="Target case for upload"
-          value={uploadCaseId}
-          onChange={(e) => setUploadCaseId(e.target.value)}
-          className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2 py-1 text-xs"
-        >
-          {state.cases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} · {c.title.slice(0, 32)}</option>)}
-        </select>
-        <select
-          aria-label="Category for upload"
-          value={uploadCat}
-          onChange={(e) => setUploadCat(e.target.value as EvidenceRecord['category'])}
-          className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2 py-1 text-xs"
-        >
-          <option value="iso_certificate">ISO certificate</option>
-          <option value="soc2_report">SOC 2 report</option>
-          <option value="dpa">DPA</option>
-          <option value="security_questionnaire">Security questionnaire</option>
-          <option value="supplier_profile">Supplier profile</option>
-          <option value="technical_doc">Technical doc</option>
-        </select>
-        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] cursor-pointer">
-          <FileUp className="w-3.5 h-3.5" />
-          Upload & Hash
-          <input
-            type="file"
-            className="sr-only"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              try {
-                const hashed = await uploadAndHashEvidence(file);
-                const created = await attachEvidence(uploadCaseId, hashed, uploadCat);
-                if (created) setSelectedId(created.id);
-              } catch (err) {
-                pushToast('error', 'Upload failed', err instanceof Error ? err.message : 'Error');
-              }
-              e.target.value = '';
-            }}
-          />
-        </label>
-      </div>
+      {canUpload ? (
+        <div className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg px-4 py-3 flex flex-wrap items-center gap-3">
+          <span className="text-xs text-[var(--loom-text-muted)]">Ingest artifact:</span>
+          <select
+            aria-label="Target case for upload"
+            value={effectiveUploadCaseId}
+            onChange={(e) => setUploadCaseId(e.target.value)}
+            className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2 py-1 text-xs"
+          >
+            {state.cases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} · {c.title.slice(0, 32)}</option>)}
+          </select>
+          <select
+            aria-label="Category for upload"
+            value={uploadCat}
+            onChange={(e) => setUploadCat(e.target.value as EvidenceRecord['category'])}
+            className="bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2 py-1 text-xs"
+          >
+            <option value="iso_certificate">ISO certificate</option>
+            <option value="soc2_report">SOC 2 report</option>
+            <option value="dpa">DPA</option>
+            <option value="security_questionnaire">Security questionnaire</option>
+            <option value="supplier_profile">Supplier profile</option>
+            <option value="technical_doc">Technical doc</option>
+          </select>
+          <label className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] ${uploading || !effectiveUploadCaseId ? 'opacity-60' : 'cursor-pointer'}`}>
+            <FileUp className="w-3.5 h-3.5" />
+            {uploading ? 'Hashing…' : 'Upload & Hash'}
+            <input
+              type="file"
+              className="sr-only"
+              disabled={uploading || !effectiveUploadCaseId}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file || !effectiveUploadCaseId) return;
+                setUploading(true);
+                try {
+                  const hashed = await uploadAndHashEvidence(file);
+                  const created = await attachEvidence(effectiveUploadCaseId, hashed, uploadCat);
+                  if (created) setSelectedId(created.id);
+                } catch (err) {
+                  pushToast('error', 'Upload failed', err instanceof Error ? err.message : 'Error');
+                } finally {
+                  setUploading(false);
+                  e.target.value = '';
+                }
+              }}
+            />
+          </label>
+        </div>
+      ) : (
+        <div className="border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg px-4 py-3 text-xs text-[var(--loom-text-muted)]">
+          Read-only role: evidence ingestion is restricted.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         <div className="xl:col-span-4 border border-[var(--loom-border)] bg-[var(--loom-foundation)] rounded-lg divide-y divide-[var(--loom-border)] overflow-hidden">
@@ -338,11 +404,12 @@ export const EvidenceVaultView: React.FC = () => {
                 </div>
               ))}
 
-              {hasPermission(activeRole, 'evidence.verify') && (
+              {hasPermission(activeRole, 'evidence.verify') && selected.epistemicState !== 'VERIFIED_INFORMATION' && (
                 <div className="p-5 flex flex-wrap items-center gap-2 bg-[var(--loom-bg)]/50">
                   <input
                     type="text"
                     aria-label="Human verification finding note"
+                    maxLength={2000}
                     value={verifyNote}
                     onChange={(e) => setVerifyNote(e.target.value)}
                     placeholder="Record verified finding against original source…"
@@ -350,14 +417,21 @@ export const EvidenceVaultView: React.FC = () => {
                   />
                   <button
                     type="button"
+                    disabled={verifying}
                     onClick={async () => {
-                      await verifyEvidenceItem(selected.id, verifyNote || `Verified by ${actorName}.`);
-                      setVerifyNote('');
+                      if (verifying) return;
+                      setVerifying(true);
+                      try {
+                        await verifyEvidenceItem(selected.id, verifyNote || `Verified by ${actorName}.`);
+                        setVerifyNote('');
+                      } finally {
+                        setVerifying(false);
+                      }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411]"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Verify Evidence
+                    {verifying ? 'Recording…' : 'Verify Evidence'}
                   </button>
                 </div>
               )}
@@ -390,6 +464,7 @@ const KEY_PERMISSIONS: Permission[] = [
 export const AuditAndSecurityView: React.FC = () => {
   const { state, verifyAuditLedger } = useWorkspace();
   const [chainResult, setChainResult] = useState<{ valid: boolean; checkedCount: number; reason?: string } | null>(null);
+  const [verifying, setVerifying] = useState(false);
 
   const ordered = useMemo(
     () => [...(state?.auditEvents ?? [])].sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
@@ -411,14 +486,21 @@ export const AuditAndSecurityView: React.FC = () => {
         </div>
         <button
           type="button"
+          disabled={verifying}
           onClick={async () => {
-            const res = await verifyAuditLedger();
-            setChainResult(res);
+            if (verifying) return;
+            setVerifying(true);
+            try {
+              const res = await verifyAuditLedger();
+              setChainResult(res);
+            } finally {
+              setVerifying(false);
+            }
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#6ae8ca] whitespace-nowrap disabled:opacity-60"
         >
           <ShieldCheck className="w-4 h-4" />
-          Verify SHA-256 Hash Chain
+          {verifying ? 'Verifying…' : 'Verify SHA-256 Hash Chain'}
         </button>
       </div>
 

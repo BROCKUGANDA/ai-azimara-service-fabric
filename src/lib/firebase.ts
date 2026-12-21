@@ -101,9 +101,9 @@ export async function signOutUser(): Promise<void> {
   await firebaseSignOut(auth);
 }
 
-export async function getFreshIdToken(): Promise<string | null> {
+export async function getFreshIdToken(forceRefresh = false): Promise<string | null> {
   if (!auth?.currentUser) return null;
-  return auth.currentUser.getIdToken();
+  return auth.currentUser.getIdToken(forceRefresh);
 }
 
 let connectionTested = false;

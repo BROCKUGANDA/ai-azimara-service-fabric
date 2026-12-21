@@ -65,6 +65,7 @@ export interface AdaptiveContextValue {
   reasons: AdaptiveReason[];
   proposal: WorkflowAdaptationProposal | null;
   appliedProposal: { workflowId: string; nodeId: string; label: string } | null;
+  proposalBusy: boolean;
   applyWorkflowProposal: () => Promise<boolean>;
   undoWorkflowProposal: () => Promise<void>;
   dismissProposal: () => void;
@@ -107,6 +108,7 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [nebiusSynthesis, setNebiusSynthesis] = useState<NebiusAdaptiveSynthesis | null>(null);
   const [synthesizing, setSynthesizing] = useState(false);
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
+  const [proposalBusy, setProposalBusy] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const prevRouteRef = useRef<string | null>(null);
@@ -116,6 +118,9 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const prevSurfaceRef = useRef<string>(surface);
   const clickTimestampsRef = useRef<number[]>([]);
   const lastPostureToastRef = useRef<number>(0);
+  const proposalLockRef = useRef(false);
+  const synthesizingRef = useRef(false);
+  const synthesisSeqRef = useRef(0);
 
   const setAutoAdapt = useCallback(
     (enabled: boolean) => {
@@ -271,53 +276,67 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [primaryWorkflow, activePosture, evaluation.signalCount, nebiusSynthesis, dismissedIds]);
 
   const applyWorkflowProposal = useCallback(async (): Promise<boolean> => {
-    if (!primaryWorkflow || !proposal) return false;
-    const anchor =
-      primaryWorkflow.nodes.find((n) => n.kind === proposal.afterNodeKind) ??
-      primaryWorkflow.nodes[primaryWorkflow.nodes.length - 1];
-    const newNodeId = `adapt-${Date.now().toString(36).slice(-4)}`;
-    const newNode: WorkflowNodeDef = {
-      id: newNodeId,
-      kind: proposal.nodeKind,
-      label: proposal.nodeLabel,
-      configSummary: proposal.configSummary,
-      position: {
-        x: (anchor?.position.x ?? 380) + 120,
-        y: (anchor?.position.y ?? 200) + 125,
-      },
-    };
-    const nextNodes: WorkflowNodeDef[] = [...primaryWorkflow.nodes, newNode];
-    const nextEdges: WorkflowEdgeDef[] = anchor
-      ? [
-          ...primaryWorkflow.edges,
-          {
-            id: `e-${anchor.id}-${newNodeId}`,
-            source: anchor.id,
-            target: newNodeId,
-            condition: 'adaptive',
-          },
-        ]
-      : [...primaryWorkflow.edges];
+    if (!primaryWorkflow || !proposal || proposalLockRef.current) return false;
+    proposalLockRef.current = true;
+    setProposalBusy(true);
+    try {
+      const anchor =
+        primaryWorkflow.nodes.find((n) => n.kind === proposal.afterNodeKind) ??
+        primaryWorkflow.nodes[primaryWorkflow.nodes.length - 1];
+      const newNodeId = `adapt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const newNode: WorkflowNodeDef = {
+        id: newNodeId,
+        kind: proposal.nodeKind,
+        label: proposal.nodeLabel,
+        configSummary: proposal.configSummary,
+        position: {
+          x: (anchor?.position.x ?? 380) + 120,
+          y: (anchor?.position.y ?? 200) + 125,
+        },
+      };
+      const nextNodes: WorkflowNodeDef[] = [...primaryWorkflow.nodes, newNode];
+      const nextEdges: WorkflowEdgeDef[] = anchor
+        ? [
+            ...primaryWorkflow.edges,
+            {
+              id: `e-${anchor.id}-${newNodeId}`,
+              source: anchor.id,
+              target: newNodeId,
+              condition: 'adaptive',
+            },
+          ]
+        : [...primaryWorkflow.edges];
 
-    const ok = await saveWorkflow(primaryWorkflow.id, nextNodes, nextEdges, false);
-    if (ok) {
-      setAppliedProposal({ workflowId: primaryWorkflow.id, nodeId: newNodeId, label: proposal.nodeLabel });
-      recordEvent('workflow_edit', `Applied adaptive node: ${proposal.nodeLabel}`, 'workflows');
-      pushToast('success', 'Workflow adapted (draft saved)', `Inserted "${proposal.nodeLabel}" into ${primaryWorkflow.name}.`);
+      const ok = await saveWorkflow(primaryWorkflow.id, nextNodes, nextEdges, false);
+      if (ok) {
+        setAppliedProposal({ workflowId: primaryWorkflow.id, nodeId: newNodeId, label: proposal.nodeLabel });
+        recordEvent('workflow_edit', `Applied adaptive node: ${proposal.nodeLabel}`, 'workflows');
+        pushToast('success', 'Workflow adapted (draft saved)', `Inserted "${proposal.nodeLabel}" into ${primaryWorkflow.name}.`);
+      }
+      return ok;
+    } finally {
+      proposalLockRef.current = false;
+      setProposalBusy(false);
     }
-    return ok;
   }, [primaryWorkflow, proposal, saveWorkflow, recordEvent, pushToast]);
 
   const undoWorkflowProposal = useCallback(async () => {
-    if (!primaryWorkflow || !appliedProposal || primaryWorkflow.id !== appliedProposal.workflowId) return;
-    const nextNodes = primaryWorkflow.nodes.filter((n) => n.id !== appliedProposal.nodeId);
-    const nextEdges = primaryWorkflow.edges.filter(
-      (e) => e.source !== appliedProposal.nodeId && e.target !== appliedProposal.nodeId,
-    );
-    const ok = await saveWorkflow(primaryWorkflow.id, nextNodes, nextEdges, false);
-    if (ok) {
-      pushToast('info', 'Workflow adaptation reverted', `Removed "${appliedProposal.label}".`);
-      setAppliedProposal(null);
+    if (!primaryWorkflow || !appliedProposal || primaryWorkflow.id !== appliedProposal.workflowId || proposalLockRef.current) return;
+    proposalLockRef.current = true;
+    setProposalBusy(true);
+    try {
+      const nextNodes = primaryWorkflow.nodes.filter((n) => n.id !== appliedProposal.nodeId);
+      const nextEdges = primaryWorkflow.edges.filter(
+        (e) => e.source !== appliedProposal.nodeId && e.target !== appliedProposal.nodeId,
+      );
+      const ok = await saveWorkflow(primaryWorkflow.id, nextNodes, nextEdges, false);
+      if (ok) {
+        pushToast('info', 'Workflow adaptation reverted', `Removed "${appliedProposal.label}".`);
+        setAppliedProposal(null);
+      }
+    } finally {
+      proposalLockRef.current = false;
+      setProposalBusy(false);
     }
   }, [primaryWorkflow, appliedProposal, saveWorkflow, pushToast]);
 
@@ -347,30 +366,42 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (preset: DemoPatternPreset) => {
       const now = Date.now();
       const burst = buildDemoBehaviorBurst(preset, now);
+      synthesisSeqRef.current += 1;
+      synthesizingRef.current = false;
+      setSynthesizing(false);
       setLockedPosture(null);
       setAutoAdaptState(true);
+      writePrefs({ autoAdapt: true, ambientWebgl });
       setEvents(burst);
       setNowTick(now);
       setDismissedIds(new Set());
       setNebiusSynthesis(null);
       setSynthesisError(null);
     },
-    [],
+    [ambientWebgl],
   );
 
   const resetAdaptation = useCallback(() => {
+    synthesisSeqRef.current += 1;
+    synthesizingRef.current = false;
+    setSynthesizing(false);
     setEvents([]);
     setLockedPosture(null);
     setDetectedPosture('executive_brief');
     setAutoAdaptState(true);
+    writePrefs({ autoAdapt: true, ambientWebgl });
     setDismissedIds(new Set());
     setNebiusSynthesis(null);
     setSynthesisError(null);
     setNowTick(Date.now());
     pushToast('info', 'Adaptive session reset', 'Cleared in-memory signals and returned to Executive Brief.');
-  }, [pushToast]);
+  }, [ambientWebgl, pushToast]);
 
   const runNebiusSynthesis = useCallback(async () => {
+    if (synthesizingRef.current) return;
+    synthesizingRef.current = true;
+    const seq = synthesisSeqRef.current + 1;
+    synthesisSeqRef.current = seq;
     setSynthesizing(true);
     setSynthesisError(null);
     try {
@@ -386,6 +417,7 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         workflowNodeKinds: primaryWorkflow?.nodes.map((n) => n.kind) ?? [],
       });
       const res = await runLiveAdaptiveSynthesis(summary);
+      if (synthesisSeqRef.current !== seq) return;
       setNebiusSynthesis({
         ...res.synthesis,
         modelId: res.modelId,
@@ -397,13 +429,17 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       pushToast('success', 'Nebius VL adaptation ready', `Synthesized in ${res.latencyMs}ms via ${res.modelId}.`);
     } catch (err) {
+      if (synthesisSeqRef.current !== seq) return;
       const msg =
         err instanceof ApiRequestError
           ? err.message
           : 'Could not reach live Nebius adaptive endpoint. Using local behavioral engine.';
       setSynthesisError(msg);
     } finally {
-      setSynthesizing(false);
+      if (synthesisSeqRef.current === seq) {
+        synthesizingRef.current = false;
+        setSynthesizing(false);
+      }
     }
   }, [state, selectedCaseId, events, activePosture, primaryWorkflow, lockedPosture, autoAdapt, pushToast]);
 
@@ -423,6 +459,7 @@ export const AdaptiveProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     reasons: evaluation.reasons,
     proposal,
     appliedProposal,
+    proposalBusy,
     applyWorkflowProposal,
     undoWorkflowProposal,
     dismissProposal,

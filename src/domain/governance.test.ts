@@ -96,4 +96,20 @@ test('isApprovalValidForExecution rejects altered payload after approval', () =>
   assert.equal(isApprovalValidForExecution(approved, 'abc123def456', '2026-12-19T00:00:00Z').valid, true);
   assert.equal(isApprovalValidForExecution(approved, 'tampered', '2026-12-19T00:00:00Z').valid, false);
   assert.equal(isApprovalValidForExecution(approved, 'abc123def456', '2026-12-22T00:00:00Z').valid, false);
+  const consumed: ApprovalRecord = { ...approved, executedAt: '2026-12-19T01:00:00Z' };
+  assert.equal(isApprovalValidForExecution(consumed, 'abc123def456', '2026-12-19T02:00:00Z').valid, false);
+  const malformedDate: ApprovalRecord = { ...approved, expiresAt: 'not-a-date' };
+  assert.equal(isApprovalValidForExecution(malformedDate, 'abc123def456', '2026-12-19T02:00:00Z').valid, false);
+});
+
+test('validateApprovalDecision rejects malformed expiry timestamps', () => {
+  const malformed: ApprovalRecord = { ...sampleApproval, expiresAt: 'invalid' };
+  const res = validateApprovalDecision({
+    approval: malformed,
+    actorKind: 'human',
+    actorName: 'Amara',
+    actorRole: 'ops_manager',
+    nowIso: '2026-12-18T10:00:00.000Z',
+  });
+  assert.equal(res.ok, false);
 });

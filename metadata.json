@@ -1,8 +1,6 @@
 {
   "name": "AI Azimara Service Fabric",
-  "description": "AI-native enterprise service delivery, intelligence, and execution control plane — from service request to verified resolution.",
+  "description": "AI-native enterprise service delivery, intelligence, governance, and execution control plane — from service request to verified resolution.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

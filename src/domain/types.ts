@@ -414,6 +414,8 @@ export interface ApprovalRecord {
   supportingEvidenceRefs: string[];
   requiredAuthority: UserRole[];
   inputHash: string;
+  /** Exact material payload string whose SHA-256 equals inputHash. */
+  serializedActionKey?: string;
   status: ApprovalStatus;
   createdAt: string;
   expiresAt: string;
@@ -422,6 +424,8 @@ export interface ApprovalRecord {
   decidedAt?: string;
   decisionReason?: string;
   delegatedTo?: string;
+  executedAt?: string;
+  executionReceiptId?: string;
 }
 
 export interface WorkflowNodeDef {

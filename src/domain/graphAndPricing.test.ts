@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   calculateServicePrice,
   canPromoteEpistemicState,
+  deriveCaseEconomics,
+  formatCurrency,
   validateWorkflowGraph,
 } from './graphAndPricing';
-import type { WorkflowEdgeDef, WorkflowNodeDef } from './types';
+import type { ServiceCase, UnitCostConfig, WorkflowEdgeDef, WorkflowNodeDef } from './types';
 
 test('AI agents cannot promote interpretation directly to verified information', () => {
   const agentPromote = canPromoteEpistemicState('AI_INTERPRETATION', 'VERIFIED_INFORMATION', 'agent');
@@ -62,4 +64,42 @@ test('calculateServicePrice computes fixed, per-request, tiered, and discounts a
   });
   // 5*100 + 5*88 = 940
   assert.equal(tiered.total, 940);
+});
+
+test('workflow validator rejects duplicate node and edge identifiers', () => {
+  const nodes: WorkflowNodeDef[] = [
+    { id: 'n1', kind: 'request_trigger', label: 'Start', configSummary: '', position: { x: 0, y: 0 } },
+    { id: 'n1', kind: 'completion', label: 'Done', configSummary: '', position: { x: 100, y: 0 } },
+  ];
+  const edges: WorkflowEdgeDef[] = [
+    { id: 'e1', source: 'n1', target: 'n1' },
+    { id: 'e1', source: 'n1', target: 'n1' },
+  ];
+  const issues = validateWorkflowGraph(nodes, edges);
+  assert.ok(issues.some((i) => i.message.includes('Duplicate node')));
+  assert.ok(issues.some((i) => i.message.includes('Duplicate or missing edge')));
+});
+
+test('economics and currency formatting stay finite on malformed inputs', () => {
+  const malformedCosts = {
+    currency: 'USD',
+    nebiusInputPer1kTokens: Number.NaN,
+    nebiusOutputPer1kTokens: 0,
+    tavilyQueryCost: 0,
+    composioExecutionCost: 0,
+    specialistHourlyRate: 0,
+    infraOverheadPerCase: 0,
+  } as UnitCostConfig;
+  const serviceCase = { specialistHoursLogged: Number.NaN } as ServiceCase;
+  const econ = deriveCaseEconomics({
+    serviceCase,
+    agentRuns: [],
+    researchCount: Number.NaN,
+    connectorExecutionsCount: 0,
+    allocatedRevenue: Number.NaN,
+    unitCosts: malformedCosts,
+  });
+  assert.equal(econ.totalEstimatedCost, 0);
+  assert.equal(econ.estimatedRevenue, 0);
+  assert.equal(formatCurrency(Number.NaN, 'USD'), '—');
 });

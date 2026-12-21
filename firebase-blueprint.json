@@ -94,12 +94,14 @@
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 32 },
         "action": { "type": "string", "minLength": 1, "maxLength": 120 },
         "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
         "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "prevHash": { "type": "string", "minLength": 8, "maxLength": 128 },
         "entryHash": { "type": "string", "minLength": 8, "maxLength": 128 },
         "summary": { "type": "string", "maxLength": 600 },
+        "timestamp": { "type": "string", "minLength": 10, "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["workspaceId", "actorId", "actorName", "action", "entityType", "entityId", "prevHash", "entryHash", "summary", "createdAt"]

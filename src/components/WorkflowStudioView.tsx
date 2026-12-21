@@ -19,6 +19,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { useAdaptive } from '../context/AdaptiveContext';
 import type { WorkflowNodeDef, WorkflowNodeKind } from '../domain/types';
 import { validateWorkflowGraph } from '../domain/graphAndPricing';
+import { hasPermission } from '../domain/governance';
 
 const NODE_CATALOG: Array<{ kind: WorkflowNodeKind; label: string; tone: string }> = [
   { kind: 'request_trigger', label: 'Request Trigger', tone: '#51E0BE' },
@@ -65,13 +66,16 @@ const StudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({ data }) => {
 const studioNodeTypes = { studio: StudioNode };
 
 export const WorkflowStudioView: React.FC = () => {
-  const { state, saveWorkflow, pushToast } = useWorkspace();
-  const { proposal, appliedProposal, applyWorkflowProposal, undoWorkflowProposal, dismissProposal, recordEvent, meta: adaptiveMeta } = useAdaptive();
+  const { state, activeRole, saveWorkflow, pushToast } = useWorkspace();
+  const { proposal, appliedProposal, proposalBusy, applyWorkflowProposal, undoWorkflowProposal, dismissProposal, recordEvent, meta: adaptiveMeta } = useAdaptive();
   const workflow = state?.workflows[0];
+  const canEdit = hasPermission(activeRole, 'workflows.edit');
+  const canPublish = hasPermission(activeRole, 'workflows.publish');
 
   const [selectedId, setSelectedId] = useState<string | null>(workflow?.nodes[0]?.id ?? null);
   const [newNodeKind, setNewNodeKind] = useState<WorkflowNodeKind>('human_task');
   const [testLog, setTestLog] = useState<string[]>([]);
+  const [savingMode, setSavingMode] = useState<'draft' | 'publish' | null>(null);
 
   const initialNodes: Node<StudioNodeData>[] = useMemo(
     () =>
@@ -160,22 +164,33 @@ export const WorkflowStudioView: React.FC = () => {
   const errorCount = issues.filter((i) => i.severity === 'error').length;
 
   const onConnect = (conn: Connection) => {
-    setEdges((eds) =>
-      addEdge(
+    if (!conn.source || !conn.target) return;
+    if (conn.source === conn.target) {
+      pushToast('warning', 'Self-loop blocked', 'A workflow node cannot connect to itself.');
+      return;
+    }
+    setEdges((eds) => {
+      const duplicate = eds.some((e) => e.source === conn.source && e.target === conn.target);
+      if (duplicate) {
+        pushToast('info', 'Edge already exists', 'This connection is already present in the workflow.');
+        return eds;
+      }
+      return addEdge(
         {
           ...conn,
+          id: `e-${conn.source}-${conn.target}-${Date.now().toString(36)}`,
           type: 'smoothstep',
           style: { stroke: '#51E0BE' },
           markerEnd: { type: MarkerType.ArrowClosed, color: '#51E0BE' },
         },
         eds,
-      ),
-    );
+      );
+    });
   };
 
   const handleAddNode = () => {
     const meta = NODE_CATALOG.find((c) => c.kind === newNodeKind)!;
-    const id = `w-${Date.now().toString(36).slice(-4)}`;
+    const id = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const def: WorkflowNodeDef = {
       id,
       kind: newNodeKind,
@@ -186,6 +201,16 @@ export const WorkflowStudioView: React.FC = () => {
     setNodes((prev) => [...prev, { id, type: 'studio', position: def.position, data: { def, selected: false } }]);
     setSelectedId(id);
     recordEvent('workflow_edit', `Added ${meta.label} node`, 'workflows');
+  };
+
+  const handleSave = async (publish: boolean) => {
+    if (savingMode) return;
+    setSavingMode(publish ? 'publish' : 'draft');
+    try {
+      await saveWorkflow(workflow.id, currentDefs, currentEdgeDefs, publish);
+    } finally {
+      setSavingMode(null);
+    }
   };
 
   const handleDeleteSelected = () => {
@@ -243,19 +268,23 @@ export const WorkflowStudioView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => void saveWorkflow(workflow.id, currentDefs, currentEdgeDefs, false)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] whitespace-nowrap"
+            disabled={savingMode !== null || !canEdit}
+            title={!canEdit ? 'Your role cannot edit workflows' : undefined}
+            onClick={() => void handleSave(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] whitespace-nowrap disabled:opacity-60"
           >
             <Save className="w-3.5 h-3.5" />
-            Save Draft
+            {savingMode === 'draft' ? 'Saving…' : 'Save Draft'}
           </button>
           <button
             type="button"
-            onClick={() => void saveWorkflow(workflow.id, currentDefs, currentEdgeDefs, true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md glass-btn-primary whitespace-nowrap"
+            disabled={savingMode !== null || !canPublish}
+            title={!canPublish ? 'Your role cannot publish workflows' : undefined}
+            onClick={() => void handleSave(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md glass-btn-primary whitespace-nowrap disabled:opacity-60"
           >
             <UploadCloud className="w-3.5 h-3.5" />
-            Publish Version
+            {savingMode === 'publish' ? 'Publishing…' : 'Publish Version'}
           </button>
         </div>
       </div>
@@ -269,11 +298,12 @@ export const WorkflowStudioView: React.FC = () => {
           </span>
           <button
             type="button"
+            disabled={proposalBusy}
             onClick={() => void undoWorkflowProposal()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text-secondary)] hover:text-[var(--loom-text)] whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text-secondary)] hover:text-[var(--loom-text)] whitespace-nowrap disabled:opacity-60"
           >
             <Undo2 className="w-3 h-3" />
-            Undo node
+            {proposalBusy ? 'Working…' : 'Undo node'}
           </button>
         </div>
       ) : proposal ? (
@@ -288,10 +318,11 @@ export const WorkflowStudioView: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              disabled={proposalBusy}
               onClick={() => void applyWorkflowProposal()}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 whitespace-nowrap"
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 whitespace-nowrap disabled:opacity-60"
             >
-              Apply to Workflow
+              {proposalBusy ? 'Applying…' : 'Apply to Workflow'}
             </button>
             <button
               type="button"
@@ -381,6 +412,7 @@ export const WorkflowStudioView: React.FC = () => {
                 <input
                   id="wf-label"
                   type="text"
+                  maxLength={120}
                   value={selectedNode.data.def.label}
                   onChange={(e) => updateSelectedDef({ label: e.target.value })}
                   className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs text-[var(--loom-text)]"
@@ -393,6 +425,7 @@ export const WorkflowStudioView: React.FC = () => {
                 <textarea
                   id="wf-cfg"
                   rows={3}
+                  maxLength={500}
                   value={selectedNode.data.def.configSummary}
                   onChange={(e) => updateSelectedDef({ configSummary: e.target.value })}
                   className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs text-[var(--loom-text)]"

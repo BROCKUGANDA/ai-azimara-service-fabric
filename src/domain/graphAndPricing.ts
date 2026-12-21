@@ -76,6 +76,16 @@ export function validateWorkflowGraph(
   }
 
   const nodeIds = new Set(nodes.map((n) => n.id));
+  if (nodeIds.size !== nodes.length) {
+    issues.push({ severity: 'error', message: 'Duplicate node identifiers detected in workflow graph.' });
+  }
+  const edgeIds = new Set<string>();
+  for (const edge of edges) {
+    if (!edge.id || edgeIds.has(edge.id)) {
+      issues.push({ severity: 'error', message: `Duplicate or missing edge identifier (${edge.id || 'empty'}).` });
+    }
+    edgeIds.add(edge.id);
+  }
   const triggers = nodes.filter((n) => n.kind === 'request_trigger');
   const completions = nodes.filter((n) => n.kind === 'completion');
 
@@ -87,6 +97,11 @@ export function validateWorkflowGraph(
   }
   if (completions.length === 0) {
     issues.push({ severity: 'error', message: 'Workflow requires at least one Completion terminal node.' });
+  }
+  for (const node of nodes) {
+    if (!node.id || !node.label || !node.label.trim()) {
+      issues.push({ severity: 'error', nodeId: node.id, message: 'Every workflow node requires a non-empty ID and label.' });
+    }
   }
 
   // Validate edge references
@@ -242,22 +257,33 @@ export function deriveCaseEconomics(params: {
   unitCosts: UnitCostConfig;
 }): CaseCostBreakdown {
   const { serviceCase, agentRuns, researchCount, connectorExecutionsCount, allocatedRevenue, unitCosts } = params;
-  const promptTokens = agentRuns.reduce((sum, r) => sum + r.promptTokens, 0);
-  const completionTokens = agentRuns.reduce((sum, r) => sum + r.completionTokens, 0);
+  const safeNumber = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  const promptTokens = (agentRuns ?? []).reduce((sum, r) => sum + safeNumber(r.promptTokens), 0);
+  const completionTokens = (agentRuns ?? []).reduce((sum, r) => sum + safeNumber(r.completionTokens), 0);
+  const inputRate = Math.max(0, safeNumber(unitCosts?.nebiusInputPer1kTokens));
+  const outputRate = Math.max(0, safeNumber(unitCosts?.nebiusOutputPer1kTokens));
+  const tavilyRate = Math.max(0, safeNumber(unitCosts?.tavilyQueryCost));
+  const composioRate = Math.max(0, safeNumber(unitCosts?.composioExecutionCost));
+  const hourlyRate = Math.max(0, safeNumber(unitCosts?.specialistHourlyRate));
+  const infraRate = Math.max(0, safeNumber(unitCosts?.infraOverheadPerCase));
+  const safeResearchCount = Math.max(0, safeNumber(researchCount));
+  const safeConnectorCount = Math.max(0, safeNumber(connectorExecutionsCount));
+  const safeRevenue = safeNumber(allocatedRevenue);
+  const safeHours = Math.max(0, safeNumber(serviceCase?.specialistHoursLogged));
+  const currency = unitCosts?.currency || 'USD';
 
-  const aiInferenceCost =
-    (promptTokens / 1000) * unitCosts.nebiusInputPer1kTokens +
-    (completionTokens / 1000) * unitCosts.nebiusOutputPer1kTokens;
-  const researchCost = researchCount * unitCosts.tavilyQueryCost;
-  const connectorCost = connectorExecutionsCount * unitCosts.composioExecutionCost;
-  const specialistLaborCost = serviceCase.specialistHoursLogged * unitCosts.specialistHourlyRate;
-  const infraOverhead = unitCosts.infraOverheadPerCase;
+  const aiInferenceCost = (promptTokens / 1000) * inputRate + (completionTokens / 1000) * outputRate;
+  const researchCost = safeResearchCount * tavilyRate;
+  const connectorCost = safeConnectorCount * composioRate;
+  const specialistLaborCost = safeHours * hourlyRate;
+  const infraOverhead = infraRate;
 
   const totalEstimatedCost =
     aiInferenceCost + researchCost + connectorCost + specialistLaborCost + infraOverhead;
-  const estimatedGrossMargin = allocatedRevenue - totalEstimatedCost;
+  const estimatedGrossMargin = safeRevenue - totalEstimatedCost;
   const estimatedMarginPercent =
-    allocatedRevenue > 0 ? Math.round((estimatedGrossMargin / allocatedRevenue) * 1000) / 10 : null;
+    safeRevenue > 0 ? Math.round((estimatedGrossMargin / safeRevenue) * 1000) / 10 : null;
 
   const round = (n: number) => Math.round(n * 100) / 100;
 
@@ -268,21 +294,22 @@ export function deriveCaseEconomics(params: {
     specialistLaborCost: round(specialistLaborCost),
     infraOverhead: round(infraOverhead),
     totalEstimatedCost: round(totalEstimatedCost),
-    estimatedRevenue: round(allocatedRevenue),
+    estimatedRevenue: round(safeRevenue),
     estimatedGrossMargin: round(estimatedGrossMargin),
     estimatedMarginPercent,
-    derivation: `${(promptTokens + completionTokens).toLocaleString()} tokens, ${researchCount} Tavily queries, ${connectorExecutionsCount} tool calls, ${serviceCase.specialistHoursLogged}h specialist labor @ ${unitCosts.currency} ${unitCosts.specialistHourlyRate}/h`,
+    derivation: `${(promptTokens + completionTokens).toLocaleString()} tokens, ${safeResearchCount} Tavily queries, ${safeConnectorCount} tool calls, ${safeHours}h specialist labor @ ${currency} ${hourlyRate}/h`,
   };
 }
 
 export function formatCurrency(amount: number, currency = 'USD'): string {
+  if (!Number.isFinite(amount)) return '—';
   try {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency,
-      maximumFractionDigits: amount >= 100 ? 0 : 2,
+      currency: currency || 'USD',
+      maximumFractionDigits: Math.abs(amount) >= 100 ? 0 : 2,
     }).format(amount);
   } catch {
-    return `${currency} ${amount.toFixed(2)}`;
+    return `${currency || 'USD'} ${amount.toFixed(2)}`;
   }
 }

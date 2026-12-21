@@ -4,6 +4,7 @@
  */
 import { useWorkspace } from './context/WorkspaceContext';
 import { useAdaptive } from './context/AdaptiveContext';
+import { isProviderRole } from './domain/governance';
 import { PublicSite } from './components/PublicSite';
 import { ProviderShell } from './components/ProviderShell';
 import { CustomerPortal } from './components/CustomerPortal';
@@ -13,14 +14,16 @@ import { AmbientLoomCanvas } from './components/AmbientLoomCanvas';
 import { SignalLoomLogo } from './components/SignalLoomLogo';
 
 export default function App() {
-  const { ready, surface, consoleTheme } = useWorkspace();
+  const { ready, surface, consoleTheme, activeRole, isDemoSession } = useWorkspace();
   const { meta, ambientWebgl } = useAdaptive();
 
-  const lightMode = surface === 'portal' || (surface === 'provider' && consoleTheme === 'light');
+  const effectiveSurface =
+    surface === 'provider' && !isProviderRole(activeRole) && !isDemoSession ? 'portal' : surface;
+  const lightMode = effectiveSurface === 'portal' || (effectiveSurface === 'provider' && consoleTheme === 'light');
   const intensity =
-    surface === 'public'
+    effectiveSurface === 'public'
       ? 1.0
-      : surface === 'portal'
+      : effectiveSurface === 'portal'
         ? 0.24
         : consoleTheme === 'light'
           ? 0.24
@@ -49,9 +52,9 @@ export default function App() {
         </div>
       ) : (
         <div className="relative z-10 min-h-screen">
-          {surface === 'public' && <PublicSite />}
-          {surface === 'provider' && <ProviderShell />}
-          {surface === 'portal' && <CustomerPortal />}
+          {effectiveSurface === 'public' && <PublicSite />}
+          {effectiveSurface === 'provider' && <ProviderShell />}
+          {effectiveSurface === 'portal' && <CustomerPortal />}
           <CommandPalette />
           <AdaptiveFabricDrawer />
           <ToastStack />

@@ -40,6 +40,7 @@ export const AdaptiveFabricDrawer: React.FC = () => {
     reasons,
     proposal,
     appliedProposal,
+    proposalBusy,
     applyWorkflowProposal,
     undoWorkflowProposal,
     dismissProposal,
@@ -321,11 +322,12 @@ export const AdaptiveFabricDrawer: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={proposalBusy}
                     onClick={() => void undoWorkflowProposal()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text-secondary)] hover:text-[var(--loom-text)] whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text-secondary)] hover:text-[var(--loom-text)] whitespace-nowrap disabled:opacity-60"
                   >
                     <Undo2 className="w-3 h-3" />
-                    Undo
+                    {proposalBusy ? 'Working…' : 'Undo'}
                   </button>
                 </div>
               </div>
@@ -339,10 +341,11 @@ export const AdaptiveFabricDrawer: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={proposalBusy}
                     onClick={() => void applyWorkflowProposal()}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 transition-opacity whitespace-nowrap"
+                    className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 transition-opacity whitespace-nowrap disabled:opacity-60"
                   >
-                    Apply to Workflow
+                    {proposalBusy ? 'Applying…' : 'Apply to Workflow'}
                   </button>
                   <button
                     type="button"

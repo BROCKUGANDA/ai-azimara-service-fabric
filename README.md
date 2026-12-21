@@ -24,7 +24,7 @@ All API keys stay strictly in server-side `process.env` and are never exposed to
 ## Persistence & Self-Hosting
 
 - **Hosted runtime (Firebase Auth + Firestore)**: Provisioned and secured via default-deny `firestore.rules` (split-collection PII, workspace membership, client-organization isolation, append-only `auditEvents`, terminal approval locking).
-- **Self-hosted relational reference**: Includes a complete PostgreSQL schema (`db/schema.sql`) and `docker-compose.yml` (Postgres 16, Redis 7, MinIO, app container) for teams deploying outside Firebase.
+- **Self-hosted relational reference**: Includes a complete PostgreSQL schema (`db/schema.sql`) with tenant/client RLS policies and `docker-compose.yml` (Postgres 16, Redis 7, MinIO, app container) for teams deploying outside Firebase. Copy `.env.example` to `.env` before running `docker compose up --build`.
 
 ## Demo Mode & Flagship Scenario
 
@@ -47,11 +47,12 @@ See `.env.example` for all supported variables:
 
 ```bash
 bun install --frozen-lockfile   # npm install fails on dependency resolution; the lockfile is bun
-npm run test        # Run pure-domain unit tests (node:test via tsx)
+npm run test        # Run domain unit tests + Firestore rules assertions (node:test via tsx)
 npm run lint        # TypeScript strict typecheck (tsc --noEmit)
 npm run lint:rules  # Lint firestore.rules with @firebase/eslint-plugin-security-rules
 npm run build       # Production Vite build
 npm run dev         # Express + Vite middleware dev server on port 3000 (use PORT=3100 if 3000 is taken)
+npm run start       # Start server (tsx; set NODE_ENV=production after building)
 ```
 
 ## Documentation
@@ -59,7 +60,7 @@ npm run dev         # Express + Vite middleware dev server on port 3000 (use POR
 - `docs/PRD.md` — Product requirements, personas, and acceptance criteria
 - `docs/ARCHITECTURE.md` — System topology, epistemic model, and API contracts
 - `docs/DEMO_SCRIPT.md` — Timed 2m45s walkthrough script for hackathon judges
-- `security_spec.md` — Threat model, invariants, and Firestore rule verification matrix
+- `docs/security_spec.md` — Threat model, invariants, and Firestore rule verification matrix
 
 ## License
 

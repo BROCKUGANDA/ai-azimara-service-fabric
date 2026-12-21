@@ -39,6 +39,14 @@ export async function verifyAuditChain(
 
   for (let i = 0; i < ordered.length; i += 1) {
     const ev = ordered[i];
+    if (i === 0 && ev.prevHash !== GENESIS_HASH) {
+      return {
+        valid: false,
+        checkedCount: 1,
+        brokenAtId: ev.id,
+        reason: `Audit chain does not start at genesis hash (event ${ev.id}).`,
+      };
+    }
     if (i > 0 && ev.prevHash !== ordered[i - 1].entryHash) {
       return {
         valid: false,
@@ -85,17 +93,23 @@ export function frameUntrustedContent(
   rawText: string,
   maxChars = 16000,
 ): SanitizedUntrustedContent {
-  const truncated = rawText.slice(0, maxChars);
+  const safeLimit = Number.isFinite(maxChars) ? Math.max(1, Math.floor(maxChars)) : 16000;
+  const source = typeof rawText === 'string' ? rawText : String(rawText ?? '');
+  const truncated = source.slice(0, safeLimit);
   const flaggedPatterns: string[] = [];
 
   for (const pattern of INJECTION_PATTERNS) {
+    pattern.lastIndex = 0;
     const matches = truncated.match(pattern);
+    pattern.lastIndex = 0;
     if (matches && matches.length > 0) {
       flaggedPatterns.push(matches[0]);
     }
   }
 
-  const safeLabel = label.replace(/[^\w.\-\s/]/g, '').slice(0, 120);
+  const safeLabel = String(label ?? '')
+    .replace(/[^\w.\-\s/]/g, '')
+    .slice(0, 120) || 'untrusted';
   const strippedDelimiters = truncated.replace(/<\/?untrusted_data[^>]*>/gi, '[delimiter_removed]');
   const wrapped = `<untrusted_data source="${safeLabel}">\n${strippedDelimiters}\n</untrusted_data>`;
 
@@ -103,13 +117,22 @@ export function frameUntrustedContent(
 }
 
 const PRIVATE_HOST_REGEX =
-  /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.|0\.0\.0\.0|::1|\[::1\]|fc00:|fe80:)/i;
+  /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.|100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.|0\.0\.0\.0|::1|\[::1\]|::ffff:|fc00:|fd[0-9a-f]{2}:|fe80:)/i;
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
 export function isSafeExternalHttpUrl(raw: string): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    if (PRIVATE_HOST_REGEX.test(parsed.hostname)) return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || host.length > 253) return false;
+    if (PRIVATE_HOST_REGEX.test(host)) return false;
+    if (BLOCKED_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
+    // Block raw decimal/hex/octal IPv4 forms and credentials-like hostnames
+    if (/^0x[0-9a-f]+$/i.test(host) || /^\d+$/.test(host)) return false;
+    if (host === 'metadata.google.internal' || host === 'metadata') return false;
     return true;
   } catch {
     return false;

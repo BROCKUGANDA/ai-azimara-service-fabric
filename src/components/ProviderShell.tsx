@@ -234,7 +234,13 @@ export const ProviderShell: React.FC = () => {
       <div className="p-3 border-t border-[var(--loom-border)] space-y-2">
         <button
           type="button"
-          onClick={() => setSurface('portal')}
+          onClick={() => {
+            if (isDemoSession) {
+              setDemoRole('client_admin');
+            } else {
+              setSurface('portal');
+            }
+          }}
           className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-md border border-[var(--loom-border)] text-[var(--loom-text)] hover:bg-[var(--loom-surface)] whitespace-nowrap"
         >
           <ExternalLink className="w-3.5 h-3.5 text-[var(--loom-info)]" />

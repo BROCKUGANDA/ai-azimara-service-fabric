@@ -1,17 +1,22 @@
 {
-  "name": "react-example",
+  "name": "ai-azimara-service-fabric",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Enterprise AI service delivery, intelligence, governance, and execution control plane.",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "start": "tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true});require('node:fs').rmSync('server.js',{force:true})\"",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test src/domain/*.test.ts"
+    "test": "tsx --test src/domain/*.test.ts firestore.rules.test.ts",
+    "test:domain": "tsx --test src/domain/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

@@ -65,11 +65,34 @@ test('frameUntrustedContent isolates delimiters and flags injection attempts', (
   assert.ok(res.flaggedPatterns.length >= 2);
 });
 
-test('isSafeExternalHttpUrl blocks javascript, data, and private metadata hosts', () => {
+test('isSafeExternalHttpUrl blocks javascript, data, private metadata hosts, and deceptive URLs', () => {
   assert.equal(isSafeExternalHttpUrl('https://docs.tavily.com/overview'), true);
   assert.equal(isSafeExternalHttpUrl('javascript:alert(1)'), false);
   assert.equal(isSafeExternalHttpUrl('data:text/html,<script>'), false);
   assert.equal(isSafeExternalHttpUrl('http://169.254.169.254/latest/meta-data'), false);
   assert.equal(isSafeExternalHttpUrl('http://127.0.0.1:3000'), false);
+  assert.equal(isSafeExternalHttpUrl('http://[::1]/admin'), false);
+  assert.equal(isSafeExternalHttpUrl('https://user:pass@example.com/'), false);
+  assert.equal(isSafeExternalHttpUrl('http://metadata.google.internal/computeMetadata/v1'), false);
+  assert.equal(isSafeExternalHttpUrl('http://service.local/'), false);
+  assert.equal(isSafeExternalHttpUrl('http://2130706433/'), false);
   assert.equal(sanitizeHref('javascript:void(0)'), '#');
+});
+
+test('verifyAuditChain rejects a chain that does not begin at genesis', async () => {
+  const base = {
+    id: 'ev-orphan',
+    actorId: 'u-1',
+    actorName: 'Amara',
+    actorRole: 'provider_owner' as const,
+    action: 'CASE_CREATED',
+    entityType: 'case',
+    entityId: 'c-1',
+    summary: 'Orphan event',
+    prevHash: 'f'.repeat(64),
+    timestamp: '2026-12-18T10:00:00.000Z',
+  };
+  const ev: AuditEventRecord = { ...base, entryHash: await computeAuditEntryHash(base) };
+  const res = await verifyAuditChain([ev]);
+  assert.equal(res.valid, false);
 });

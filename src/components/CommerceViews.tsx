@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -12,15 +12,15 @@ import {
 import { BookOpen, CheckCircle2, Plus, Volume2, VolumeX, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { calculateServicePrice, deriveCaseEconomics, formatCurrency } from '../domain/graphAndPricing';
-import { evaluateCaseSla, formatDurationMinutes } from '../domain/sla';
-import { ROLE_LABELS } from '../domain/governance';
+import { evaluateCaseSla, formatDurationMinutes, resolveSlaPolicy } from '../domain/sla';
+import { ROLE_LABELS, hasPermission, isProviderRole } from '../domain/governance';
 import type { ClientOrg, PricingModel } from '../domain/types';
 
 // ============================================================================
 // CLIENTS
 // ============================================================================
 export const ClientsView: React.FC = () => {
-  const { state, createClientOrg, openCase } = useWorkspace();
+  const { state, activeRole, isDemoSession, createClientOrg, openCase } = useWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(state?.clients[0]?.id ?? null);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
@@ -28,36 +28,57 @@ export const ClientsView: React.FC = () => {
   const [region, setRegion] = useState('EU / EMEA');
   const [acv, setAcv] = useState(120000);
   const [err, setErr] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!showAdd) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !creating) setShowAdd(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAdd, creating]);
 
   if (!state) return null;
   const selected = state.clients.find((c) => c.id === selectedId) ?? state.clients[0] ?? null;
+  const canWrite = hasPermission(activeRole, 'clients.write');
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
     if (name.trim().length < 2 || industry.trim().length < 2) {
       setErr('Enter organization name and industry.');
       return;
     }
+    if (!Number.isFinite(acv) || acv < 0) {
+      setErr('Annual contract value must be a non-negative number.');
+      return;
+    }
     setErr('');
-    const payload: Omit<ClientOrg, 'id'> = {
-      name: name.trim(),
-      industry: industry.trim(),
-      region: region.trim() || 'Global',
-      health: 'healthy',
-      healthNote: 'Newly onboarded client workspace.',
-      renewalDate: '2027-12-31',
-      annualContractValue: Math.max(0, acv),
-      currency: 'USD',
-      subscribedServiceIds: ['svc-vendor-onboarding'],
-      contacts: [{ name: 'Primary Sponsor', role: 'Client Admin', department: 'Operations', isPrimary: true }],
-      policies: [],
-      activeUsersCount: 2,
-      isIllustrative: true,
-    };
-    await createClientOrg(payload);
-    setShowAdd(false);
-    setName('');
-    setIndustry('');
+    setCreating(true);
+    try {
+      const payload: Omit<ClientOrg, 'id'> = {
+        name: name.trim().slice(0, 120),
+        industry: industry.trim().slice(0, 80),
+        region: region.trim().slice(0, 80) || 'Global',
+        health: 'healthy',
+        healthNote: 'Newly onboarded client workspace.',
+        renewalDate: '2027-12-31',
+        annualContractValue: Math.max(0, acv),
+        currency: 'USD',
+        subscribedServiceIds: state.services[0] ? [state.services[0].id] : [],
+        contacts: [{ name: 'Primary Sponsor', role: 'Client Admin', department: 'Operations', isPrimary: true }],
+        policies: [],
+        activeUsersCount: 2,
+        isIllustrative: isDemoSession,
+      };
+      await createClientOrg(payload);
+      setShowAdd(false);
+      setName('');
+      setIndustry('');
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -69,14 +90,16 @@ export const ClientsView: React.FC = () => {
             {state.clients.length} enterprise client organization(s) · Isolated data boundaries per tenant.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411]"
-        >
-          <Plus className="w-4 h-4" />
-          Add Client
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411]"
+          >
+            <Plus className="w-4 h-4" />
+            Add Client
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -209,7 +232,7 @@ export const ClientsView: React.FC = () => {
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => setShowAdd(false)} className="px-3 py-1.5 text-xs rounded border border-[var(--loom-border)]">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411]">Create Client</button>
+                <button type="submit" disabled={creating} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60">{creating ? 'Creating…' : 'Create Client'}</button>
               </div>
             </form>
           </div>
@@ -223,8 +246,8 @@ export const ClientsView: React.FC = () => {
 // SERVICE CATALOG
 // ============================================================================
 export const ServiceCatalogView: React.FC = () => {
-  const { state, createServiceOffering } = useWorkspace();
-  const [selectedId, setSelectedId] = useState<string>(state?.services[0]?.id ?? 'svc-vendor-onboarding');
+  const { state, activeRole, createServiceOffering } = useWorkspace();
+  const [selectedId, setSelectedId] = useState<string>(state?.services[0]?.id ?? '');
   const [qty, setQty] = useState(4);
   const [discount, setDiscount] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
@@ -233,9 +256,20 @@ export const ServiceCatalogView: React.FC = () => {
   const [svcDesc, setSvcDesc] = useState('');
   const [svcPrice, setSvcPrice] = useState(2500);
   const [svcModel, setSvcModel] = useState<PricingModel>('fixed_price');
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !creating) setShowCreate(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCreate, creating]);
 
   if (!state) return null;
   const selected = state.services.find((s) => s.id === selectedId) ?? state.services[0];
+  const canWrite = hasPermission(activeRole, 'catalog.write');
   const quote = selected
     ? calculateServicePrice({
         model: selected.pricingModel,
@@ -255,14 +289,16 @@ export const ServiceCatalogView: React.FC = () => {
             {state.services.length} configurable service blueprint(s) · 6 pricing models.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411]"
-        >
-          <Plus className="w-4 h-4" />
-          Create Service Offering
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411]"
+          >
+            <Plus className="w-4 h-4" />
+            Create Service Offering
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -339,34 +375,41 @@ export const ServiceCatalogView: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (creating) return;
                 if (!svcName.trim()) return;
-                await createServiceOffering({
-                  name: svcName.trim(),
-                  category: svcCat,
-                  description: svcDesc.trim() || 'Custom managed AI service offering.',
-                  outcomes: ['Evidence-backed delivery dossier'],
-                  scopeInclusions: ['Standard intake and policy mapping'],
-                  scopeExclusions: ['Legal counsel'],
-                  requiredInfo: ['Subject entity', 'Target deadline'],
-                  requiredDocuments: ['Primary scope document'],
-                  requiredRoles: ['ops_manager', 'analyst'],
-                  agentIds: ['intake', 'document_intelligence', 'planning', 'communication'],
-                  workflowId: 'wf-supplier-onboarding',
-                  slaFirstResponseMinutes: 60,
-                  slaResolutionMinutes: 960,
-                  approvalRequired: true,
-                  deliverables: ['Final Service Dossier'],
-                  pricingModel: svcModel,
-                  unitPrice: svcPrice,
-                  currency: 'USD',
-                  billingPeriod: 'one_time',
-                  discountPercent: 0,
-                  estimatedHours: 8,
-                  published: true,
-                });
-                setShowCreate(false);
-                setSvcName('');
-                setSvcDesc('');
+                if (!Number.isFinite(svcPrice) || svcPrice < 0) return;
+                setCreating(true);
+                try {
+                  await createServiceOffering({
+                    name: svcName.trim().slice(0, 120),
+                    category: svcCat.trim().slice(0, 80) || 'General',
+                    description: svcDesc.trim().slice(0, 2000) || 'Custom managed AI service offering.',
+                    outcomes: ['Evidence-backed delivery dossier'],
+                    scopeInclusions: ['Standard intake and policy mapping'],
+                    scopeExclusions: ['Legal counsel'],
+                    requiredInfo: ['Subject entity', 'Target deadline'],
+                    requiredDocuments: ['Primary scope document'],
+                    requiredRoles: ['ops_manager', 'analyst'],
+                    agentIds: ['intake', 'document_intelligence', 'planning', 'communication'],
+                    workflowId: state.workflows[0]?.id ?? '',
+                    slaFirstResponseMinutes: 60,
+                    slaResolutionMinutes: 960,
+                    approvalRequired: true,
+                    deliverables: ['Final Service Dossier'],
+                    pricingModel: svcModel,
+                    unitPrice: svcPrice,
+                    currency: 'USD',
+                    billingPeriod: 'one_time',
+                    discountPercent: 0,
+                    estimatedHours: 8,
+                    published: true,
+                  });
+                  setShowCreate(false);
+                  setSvcName('');
+                  setSvcDesc('');
+                } finally {
+                  setCreating(false);
+                }
               }}
               className="p-5 space-y-3"
             >
@@ -401,7 +444,7 @@ export const ServiceCatalogView: React.FC = () => {
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-1.5 text-xs rounded border border-[var(--loom-border)]">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411]">Save Service</button>
+                <button type="submit" disabled={creating} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#51E0BE] text-[#071411] disabled:opacity-60">{creating ? 'Saving…' : 'Save Service'}</button>
               </div>
             </form>
           </div>
@@ -470,7 +513,7 @@ export const ServiceAnalyticsView: React.FC = () => {
   if (!state) return null;
 
   const rows = state.cases.map((c) => {
-    const pol = state.slaPolicies.find((p) => p.id === c.slaPolicyId) ?? state.slaPolicies[0];
+    const pol = resolveSlaPolicy(state.slaPolicies, c.slaPolicyId);
     const evalRes = evaluateCaseSla({
       createdAt: c.createdAt,
       priority: c.priority,
@@ -540,7 +583,11 @@ export const ServiceAnalyticsView: React.FC = () => {
 // SERVICE ECONOMICS
 // ============================================================================
 export const ServiceEconomicsView: React.FC = () => {
-  const { state, updateUnitCosts } = useWorkspace();
+  const { state, activeRole, updateUnitCosts } = useWorkspace();
+  const canEdit =
+    isProviderRole(activeRole) &&
+    hasPermission(activeRole, 'economics.read') &&
+    (activeRole === 'provider_owner' || activeRole === 'delivery_director');
 
   const breakdown = useMemo(() => {
     if (!state) return [];
@@ -606,9 +653,10 @@ export const ServiceEconomicsView: React.FC = () => {
                 type="number"
                 step={f.step}
                 min={0}
+                disabled={!canEdit}
                 value={uc[f.key]}
                 onChange={(e) => setNum(f.key, e.target.value)}
-                className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                className="w-full bg-[var(--loom-bg)] border border-[var(--loom-border)] rounded px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:opacity-60"
               />
             </div>
           ))}

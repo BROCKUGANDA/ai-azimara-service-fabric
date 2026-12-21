@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addBusinessMinutes, computeBusinessMinutesBetween, evaluateCaseSla } from './sla';
+import { addBusinessMinutes, computeBusinessMinutesBetween, evaluateCaseSla, resolveSlaPolicy } from './sla';
 import type { SlaPolicy } from './types';
 
 const utcPolicy: SlaPolicy = {
@@ -70,4 +70,30 @@ test('evaluateCaseSla accounts for paused minutes and status', () => {
     nowIso: '2026-12-14T14:00:00.000Z', // 300 > 240
   });
   assert.equal(breached.status, 'breached');
+});
+
+test('SLA helpers tolerate malformed policy fields and missing policies', () => {
+  const malformed = {
+    ...utcPolicy,
+    workDays: [],
+    startHour: 99,
+    endHour: -5,
+    warningThresholdPercent: Number.NaN,
+    holidays: ['bad-date' as string],
+  } as unknown as SlaPolicy;
+  const due = addBusinessMinutes('2026-12-18T16:00:00.000Z', 120, malformed);
+  assert.ok(!Number.isNaN(Date.parse(due)));
+  const evalResult = evaluateCaseSla({
+    createdAt: 'not-a-date',
+    priority: 'high',
+    caseStatus: 'TRIAGE',
+    pausedMinutes: Number.NaN,
+    policy: malformed,
+    nowIso: 'not-a-date',
+  });
+  assert.ok(['on_track', 'at_risk', 'breached', 'paused', 'completed'].includes(evalResult.status));
+  assert.ok(!Number.isNaN(Date.parse(evalResult.dueAt)));
+  assert.equal(resolveSlaPolicy([], 'missing').id, 'sla-default');
+  assert.equal(resolveSlaPolicy([utcPolicy], 'sla-std').id, 'sla-std');
+  assert.equal(computeBusinessMinutesBetween('bad', 'worse', utcPolicy), 0);
 });

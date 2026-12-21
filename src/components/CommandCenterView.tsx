@@ -29,7 +29,7 @@ export const CommandCenterView: React.FC = () => {
     seedDemoToFirestore,
     busyAction,
   } = useWorkspace();
-  const { posture, meta: adaptiveMeta, reasons, proposal, setDrawerOpen, applyWorkflowProposal } = useAdaptive();
+  const { posture, meta: adaptiveMeta, reasons, proposal, proposalBusy, setDrawerOpen, applyWorkflowProposal } = useAdaptive();
   const [perspective, setPerspective] = useState<Perspective>(adaptiveMeta.defaultPerspective);
   const lastPostureRef = useRef(posture);
 
@@ -431,10 +431,11 @@ export const CommandCenterView: React.FC = () => {
             {posture === 'workflow_architect' && proposal && (
               <button
                 type="button"
+                disabled={proposalBusy}
                 onClick={() => void applyWorkflowProposal()}
-                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[var(--loom-accent)] text-[var(--loom-accent-ink)] hover:opacity-95 whitespace-nowrap disabled:opacity-60"
               >
-                Apply suggested node
+                {proposalBusy ? 'Applying…' : 'Apply suggested node'}
               </button>
             )}
             <button

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -19,7 +19,7 @@ import { SignalLoomLogo } from './SignalLoomLogo';
 import { CaseStatusIndicator, EpistemicIndicator } from './EpistemicBadge';
 import { CASE_STATUS_LABELS, CASE_STATUS_ORDER } from '../domain/caseStateMachine';
 import { formatCurrency } from '../domain/graphAndPricing';
-import { isProviderRole } from '../domain/governance';
+import { isProviderRole, hasPermission } from '../domain/governance';
 import { uploadAndHashEvidence, type UploadedEvidenceHash } from '../lib/apiClient';
 import type { CasePriority, DeliverableReport } from '../domain/types';
 
@@ -45,6 +45,7 @@ export const CustomerPortal: React.FC = () => {
     portalRoute,
     setPortalRoute,
     setSurface,
+    enterDemoWorkspace,
     selectedCaseId,
     setSelectedCaseId,
     submitServiceRequest,
@@ -71,10 +72,25 @@ export const CustomerPortal: React.FC = () => {
   const [reqFile, setReqFile] = useState<UploadedEvidenceHash | null>(null);
   const [reqError, setReqError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [respondingDeliverable, setRespondingDeliverable] = useState(false);
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
+
+  useEffect(() => {
+    if (!showSubmit) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submittingRequest && !uploading) setShowSubmit(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showSubmit, submittingRequest, uploading]);
 
   const scoped = useMemo(() => {
     if (!state) return null;
-    const client = state.clients.find((c) => c.id === activeClientOrgId) ?? state.clients[0];
+    const exact = state.clients.find((c) => c.id === activeClientOrgId);
+    const client = exact ?? (isDemoSession || isProviderRole(activeRole) ? state.clients[0] : undefined);
+    if (!client) return null;
     const cid = client.id;
     return {
       client,
@@ -85,13 +101,26 @@ export const CustomerPortal: React.FC = () => {
       deliverables: state.deliverables.filter((d) => d.clientOrgId === cid),
       services: state.services.filter((s) => s.published),
     };
-  }, [state, activeClientOrgId]);
+  }, [state, activeClientOrgId, isDemoSession, activeRole]);
 
-  if (!state || !scoped) return null;
+  if (!state) return null;
+  if (!scoped) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 text-[#0C1821]">
+        <div className="max-w-md bg-white border border-[#D4DFE2] rounded-lg p-6 text-sm">
+          No client organization is linked to this account yet. Contact your service provider administrator to be added to a client workspace.
+        </div>
+      </div>
+    );
+  }
   const { client } = scoped;
+  const effectiveReqServiceId = scoped.services.some((s) => s.id === reqServiceId)
+    ? reqServiceId
+    : (scoped.services[0]?.id ?? '');
   const activeCase = selectedCaseId ? scoped.cases.find((c) => c.id === selectedCaseId) ?? null : null;
   const selectedDeliv =
     scoped.deliverables.find((d) => d.id === selectedDeliverableId) ?? scoped.deliverables[0] ?? null;
+  const canRespondDeliverable = hasPermission(activeRole, 'deliverables.accept');
 
   const canReturnToProvider = isProviderRole(activeRole) || isDemoSession;
 
@@ -121,13 +150,16 @@ export const CustomerPortal: React.FC = () => {
     const a = document.createElement('a');
     a.href = url;
     a.download = `${rep.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     pushToast('info', 'Dossier downloaded as Markdown');
   };
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRequest || uploading) return;
     if (reqTitle.trim().length < 4) {
       setReqError('Please enter a request title (at least 4 characters).');
       return;
@@ -136,28 +168,39 @@ export const CustomerPortal: React.FC = () => {
       setReqError('Please describe your request scope (at least 10 characters).');
       return;
     }
+    if (!effectiveReqServiceId) {
+      setReqError('Select a published service offering.');
+      return;
+    }
     setReqError('');
-    const created = await submitServiceRequest({
-      clientOrgId: client.id,
-      serviceId: reqServiceId,
-      title: reqTitle,
-      subjectEntity: reqSubject,
-      description: reqDesc,
-      requestedOutcome: reqOutcome || 'Deliver verified handover report.',
-      priority: reqPriority,
-      businessImpact: reqPriority === 'critical' || reqPriority === 'high' ? 'high' : 'medium',
-      uploadedFile: reqFile,
-      channel: 'customer_portal',
-    });
-    if (created) {
-      setShowSubmit(false);
-      setReqTitle('');
-      setReqSubject('');
-      setReqDesc('');
-      setReqOutcome('');
-      setReqFile(null);
-      setPortalRoute('requests');
-      setSelectedCaseId(created.id);
+    setSubmittingRequest(true);
+    try {
+      const created = await submitServiceRequest({
+        clientOrgId: client.id,
+        serviceId: effectiveReqServiceId,
+        title: reqTitle,
+        subjectEntity: reqSubject,
+        description: reqDesc,
+        requestedOutcome: reqOutcome || 'Deliver verified handover report.',
+        priority: reqPriority,
+        businessImpact: reqPriority === 'critical' || reqPriority === 'high' ? 'high' : 'medium',
+        uploadedFile: reqFile,
+        channel: 'customer_portal',
+      });
+      if (created) {
+        setShowSubmit(false);
+        setReqTitle('');
+        setReqSubject('');
+        setReqDesc('');
+        setReqOutcome('');
+        setReqFile(null);
+        setPortalRoute('requests');
+        setSelectedCaseId(created.id);
+      } else {
+        setReqError('Request could not be submitted. Check the form details or permissions and try again.');
+      }
+    } finally {
+      setSubmittingRequest(false);
     }
   };
 
@@ -192,7 +235,7 @@ export const CustomerPortal: React.FC = () => {
             {canReturnToProvider && (
               <button
                 type="button"
-                onClick={() => setSurface('provider')}
+                onClick={() => (isDemoSession ? enterDemoWorkspace('provider') : setSurface('provider'))}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[#D4DFE2] text-[#0E1B24] hover:bg-[#F4F6F6] whitespace-nowrap"
               >
                 Return to Provider Console
@@ -229,7 +272,7 @@ export const CustomerPortal: React.FC = () => {
           {canReturnToProvider && (
             <button
               type="button"
-              onClick={() => setSurface('provider')}
+              onClick={() => (isDemoSession ? enterDemoWorkspace('provider') : setSurface('provider'))}
               className="lg:hidden mt-4 w-full text-left px-3 py-2 text-xs font-medium text-[#0E8A6E] border border-[#D4DFE2] rounded-md bg-white"
             >
               Return to Provider Console
@@ -359,20 +402,24 @@ export const CustomerPortal: React.FC = () => {
                   <h2 className="text-sm font-semibold">Messages with Delivery Team</h2>
                   <label className="inline-flex items-center gap-1.5 text-xs text-[#0E8A6E] cursor-pointer">
                     <FileUp className="w-3.5 h-3.5" />
-                    Attach document
+                    {uploadingEvidence ? 'Hashing…' : 'Attach document'}
                     <input
                       type="file"
                       className="sr-only"
+                      disabled={uploadingEvidence}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
                         if (!f) return;
+                        setUploadingEvidence(true);
                         try {
                           const hashed = await uploadAndHashEvidence(f);
                           await attachEvidence(activeCase.id, hashed, 'supplier_profile');
                         } catch (err) {
                           pushToast('error', 'Upload failed', err instanceof Error ? err.message : 'Error');
+                        } finally {
+                          setUploadingEvidence(false);
+                          e.target.value = '';
                         }
-                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -393,23 +440,29 @@ export const CustomerPortal: React.FC = () => {
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    if (!replyBody.trim()) return;
-                    await addCaseMessage(activeCase.id, replyBody, 'customer');
-                    setReplyBody('');
+                    if (!replyBody.trim() || sendingReply) return;
+                    setSendingReply(true);
+                    try {
+                      await addCaseMessage(activeCase.id, replyBody, 'customer');
+                      setReplyBody('');
+                    } finally {
+                      setSendingReply(false);
+                    }
                   }}
                   className="p-4 border-t border-[#D4DFE2] flex gap-2"
                 >
                   <input
                     type="text"
                     aria-label="Reply to delivery team"
+                    maxLength={4000}
                     value={replyBody}
                     onChange={(e) => setReplyBody(e.target.value)}
                     placeholder="Write a message to your delivery specialist…"
                     className="flex-1 bg-[#F4F6F6] border border-[#D4DFE2] rounded px-3 py-1.5 text-xs"
                   />
-                  <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded bg-[#0E8A6E] text-white">
+                  <button type="submit" disabled={sendingReply || !replyBody.trim()} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded bg-[#0E8A6E] text-white disabled:opacity-60">
                     <Send className="w-3.5 h-3.5" />
-                    Send
+                    {sendingReply ? 'Sending…' : 'Send'}
                   </button>
                 </form>
               </div>
@@ -455,7 +508,10 @@ export const CustomerPortal: React.FC = () => {
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => setSelectedDeliverableId(d.id)}
+                        onClick={() => {
+                          setSelectedDeliverableId(d.id);
+                          setFeedback('');
+                        }}
                         className={`w-full text-left p-4 space-y-1 ${selectedDeliv?.id === d.id ? 'bg-[#E9EFEF]' : 'hover:bg-[#F4F6F6]'}`}
                       >
                         <div className="text-xs font-semibold">{d.title}</div>
@@ -514,11 +570,12 @@ export const CustomerPortal: React.FC = () => {
                           )}
                         </div>
 
-                        {selectedDeliv.status !== 'accepted' ? (
+                        {selectedDeliv.status === 'awaiting_acceptance' && canRespondDeliverable ? (
                           <div className="pt-4 border-t border-[#D4DFE2] space-y-2.5">
                             <input
                               type="text"
                               aria-label="Acceptance or clarification feedback"
+                              maxLength={2000}
                               value={feedback}
                               onChange={(e) => setFeedback(e.target.value)}
                               placeholder="Optional acceptance note or clarification request…"
@@ -527,31 +584,54 @@ export const CustomerPortal: React.FC = () => {
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
+                                disabled={respondingDeliverable}
                                 onClick={async () => {
-                                  await respondToDeliverable(selectedDeliv.id, 'accepted', feedback);
-                                  setFeedback('');
+                                  if (respondingDeliverable) return;
+                                  setRespondingDeliverable(true);
+                                  try {
+                                    await respondToDeliverable(selectedDeliv.id, 'accepted', feedback);
+                                    setFeedback('');
+                                  } finally {
+                                    setRespondingDeliverable(false);
+                                  }
                                 }}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded bg-[#0E8A6E] text-white"
+                                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded bg-[#0E8A6E] text-white disabled:opacity-60"
                               >
                                 <CheckCircle2 className="w-4 h-4" />
-                                Accept Delivery
+                                {respondingDeliverable ? 'Recording…' : 'Accept Delivery'}
                               </button>
                               <button
                                 type="button"
+                                disabled={respondingDeliverable}
                                 onClick={async () => {
-                                  await respondToDeliverable(selectedDeliv.id, 'changes_requested', feedback);
-                                  setFeedback('');
+                                  if (respondingDeliverable) return;
+                                  setRespondingDeliverable(true);
+                                  try {
+                                    await respondToDeliverable(selectedDeliv.id, 'changes_requested', feedback);
+                                    setFeedback('');
+                                  } finally {
+                                    setRespondingDeliverable(false);
+                                  }
                                 }}
-                                className="px-3.5 py-2 text-xs font-medium rounded border border-[#D4DFE2] text-[#A86407]"
+                                className="px-3.5 py-2 text-xs font-medium rounded border border-[#D4DFE2] text-[#A86407] disabled:opacity-60"
                               >
                                 Request Clarification
                               </button>
                             </div>
                           </div>
-                        ) : (
+                        ) : selectedDeliv.status === 'accepted' ? (
                           <div className="pt-4 border-t border-[#D4DFE2] flex items-center gap-2 text-xs text-[#0E8A6E]">
                             <ShieldCheck className="w-4 h-4" />
                             <span>Accepted by {selectedDeliv.acceptedBy} — {selectedDeliv.customerFeedback}</span>
+                          </div>
+                        ) : selectedDeliv.status === 'changes_requested' ? (
+                          <div className="pt-4 border-t border-[#D4DFE2] flex items-center gap-2 text-xs text-[#A86407]">
+                            <ShieldAlert className="w-4 h-4" />
+                            <span>Clarification requested by {selectedDeliv.acceptedBy} — {selectedDeliv.customerFeedback}</span>
+                          </div>
+                        ) : (
+                          <div className="pt-4 border-t border-[#D4DFE2] text-xs text-[#5B717C]">
+                            This deliverable is not currently awaiting customer acceptance.
                           </div>
                         )}
                       </>
@@ -616,7 +696,10 @@ export const CustomerPortal: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="font-mono capitalize text-[#0E8A6E]">{ap.status.replace('_', ' ')}</span>
-                      {ap.status === 'pending' && ap.requiredAuthority.includes('client_admin') && (
+                      {ap.status === 'pending' &&
+                        ap.requiredAuthority.includes(activeRole) &&
+                        hasPermission(activeRole, 'approvals.decide_client') &&
+                        Date.parse(ap.expiresAt) > Date.now() && (
                         <button
                           type="button"
                           onClick={() => void decideApproval(ap.id, 'approved', 'Approved via customer portal.')}
@@ -636,7 +719,7 @@ export const CustomerPortal: React.FC = () => {
             <div className="space-y-4">
               <h1 className="text-xl font-semibold">Organization Team</h1>
               <div className="bg-white border border-[#D4DFE2] rounded-lg divide-y divide-[#D4DFE2]">
-                {client.contacts.map((ct, i) => (
+                {(client.contacts ?? []).map((ct, i) => (
                   <div key={i} className="p-4 flex items-center justify-between text-xs">
                     <div>
                       <div className="font-semibold">{ct.name}</div>
@@ -676,7 +759,7 @@ export const CustomerPortal: React.FC = () => {
               )}
               <div>
                 <label htmlFor="pr-svc" className="block text-xs text-[#4C616B] mb-1">Service</label>
-                <select id="pr-svc" value={reqServiceId} onChange={(e) => setReqServiceId(e.target.value)} className="w-full bg-[#F4F6F6] border border-[#D4DFE2] rounded px-2.5 py-2 text-xs">
+                <select id="pr-svc" value={effectiveReqServiceId} onChange={(e) => setReqServiceId(e.target.value)} className="w-full bg-[#F4F6F6] border border-[#D4DFE2] rounded px-2.5 py-2 text-xs">
                   {scoped.services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </div>
@@ -731,8 +814,8 @@ export const CustomerPortal: React.FC = () => {
               </div>
               <div className="pt-2 flex justify-end gap-2">
                 <button type="button" onClick={() => setShowSubmit(false)} className="px-3 py-1.5 text-xs rounded border border-[#D4DFE2]">Cancel</button>
-                <button type="submit" disabled={uploading} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#0E8A6E] text-white">
-                  {uploading ? 'Hashing...' : 'Submit Request'}
+                <button type="submit" disabled={uploading || submittingRequest} className="px-4 py-1.5 text-xs font-semibold rounded bg-[#0E8A6E] text-white disabled:opacity-60">
+                  {uploading ? 'Hashing...' : submittingRequest ? 'Submitting…' : 'Submit Request'}
                 </button>
               </div>
             </form>

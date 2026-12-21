@@ -165,11 +165,20 @@ export interface ApprovalDecisionCheck {
   nowIso?: string;
 }
 
+function parseTimestampMs(iso: string | undefined): number {
+  if (!iso || typeof iso !== 'string') return Number.NaN;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
 export function validateApprovalDecision(
   check: ApprovalDecisionCheck,
 ): { ok: true } | { ok: false; error: string } {
   const { approval, actorKind, actorRole, actorClientOrgId, currentInputHash } = check;
-  const now = new Date(check.nowIso ?? new Date().toISOString()).getTime();
+  const now = parseTimestampMs(check.nowIso ?? new Date().toISOString());
+  if (!Number.isFinite(now)) {
+    return { ok: false, error: 'Invalid evaluation timestamp supplied for approval validation.' };
+  }
 
   // Critical governance rule: A model/agent may NEVER approve its own consequential action
   if (actorKind === 'agent') {
@@ -180,7 +189,11 @@ export function validateApprovalDecision(
     return { ok: false, error: `Approval is already finalized (${approval.status}).` };
   }
 
-  if (now > new Date(approval.expiresAt).getTime()) {
+  const expiresMs = parseTimestampMs(approval.expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return { ok: false, error: 'Approval record has an invalid expiration timestamp and cannot be approved.' };
+  }
+  if (now > expiresMs) {
     return { ok: false, error: 'This approval request has expired and can no longer authorize execution.' };
   }
 
@@ -191,10 +204,10 @@ export function validateApprovalDecision(
     };
   }
 
-  if (!approval.requiredAuthority.includes(actorRole)) {
+  if (!Array.isArray(approval.requiredAuthority) || !approval.requiredAuthority.includes(actorRole)) {
     return {
       ok: false,
-      error: `Role "${ROLE_LABELS[actorRole]}" does not hold required authority (${approval.requiredAuthority.map((r) => ROLE_LABELS[r]).join(', ')}).`,
+      error: `Role "${ROLE_LABELS[actorRole] ?? actorRole}" does not hold required authority (${(approval.requiredAuthority ?? []).map((r) => ROLE_LABELS[r] ?? r).join(', ')}).`,
     };
   }
 
@@ -214,12 +227,19 @@ export function isApprovalValidForExecution(
   if (approval.status !== 'approved') {
     return { valid: false, reason: `Approval is not approved (current status: ${approval.status}).` };
   }
-  const now = new Date(nowIso ?? new Date().toISOString()).getTime();
-  if (now > new Date(approval.expiresAt).getTime()) {
+  const now = parseTimestampMs(nowIso ?? new Date().toISOString());
+  const expiresMs = parseTimestampMs(approval.expiresAt);
+  if (!Number.isFinite(now) || !Number.isFinite(expiresMs)) {
+    return { valid: false, reason: 'Approval expiration timestamp is invalid; request fresh authorization.' };
+  }
+  if (now > expiresMs) {
     return { valid: false, reason: 'Approval has expired; request a fresh authorization before execution.' };
   }
-  if (approval.inputHash !== currentInputHash) {
+  if (!currentInputHash || approval.inputHash !== currentInputHash) {
     return { valid: false, reason: 'Material payload hash changed after approval; execution blocked.' };
+  }
+  if (approval.executedAt || approval.executionReceiptId) {
+    return { valid: false, reason: 'Approval has already been consumed by a prior execution receipt.' };
   }
   return { valid: true };
 }

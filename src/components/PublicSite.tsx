@@ -637,6 +637,7 @@ export const PublicSite: React.FC = () => {
                 <input
                   id="ws-name-input"
                   type="text"
+                  maxLength={110}
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
                   placeholder="e.g. Northwind Assurance Partners"

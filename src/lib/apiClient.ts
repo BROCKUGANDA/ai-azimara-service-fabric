@@ -23,21 +23,44 @@ export class ApiRequestError extends Error {
   }
 }
 
-async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const token = await getFreshIdToken();
-  const headers = new Headers(init.headers);
-  headers.set('X-Requested-With', 'XMLHttpRequest');
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+async function apiFetch<T>(url: string, init: RequestInit = {}, retryOnUnauthorized = true): Promise<T> {
+  let token = await getFreshIdToken();
+  const perform = async (authToken: string | null): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (authToken) {
+      headers.set('Authorization', `Bearer ${authToken}`);
+    }
+    if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    try {
+      return await fetch(url, { ...init, headers });
+    } catch {
+      throw new ApiRequestError(0, {
+        code: 'NETWORK_ERROR',
+        message: 'Network request failed. Check your connection and retry.',
+        recoverable: true,
+      });
+    }
+  };
 
-  const response = await fetch(url, { ...init, headers });
+  let response = await perform(token);
+  if (response.status === 401 && token && retryOnUnauthorized) {
+    // Token may have expired or been revoked; force a refresh and retry once.
+    const refreshed = await getFreshIdToken(true).catch(() => null);
+    if (refreshed) {
+      token = refreshed;
+      response = await perform(token);
+    }
+  }
   const payload = await response.json().catch(() => ({ code: 'BAD_RESPONSE', message: response.statusText }));
   if (!response.ok) {
-    throw new ApiRequestError(response.status, payload as ApiErrorShape);
+    const errorShape: ApiErrorShape =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as ApiErrorShape)
+        : { code: 'BAD_RESPONSE', message: response.statusText };
+    throw new ApiRequestError(response.status, errorShape);
   }
   return payload as T;
 }
@@ -155,6 +178,7 @@ export async function runLiveTavilySearch(query: string): Promise<LiveResearchRe
 }
 
 export async function executeLiveComposioTool(payload: {
+  workspaceId: string;
   toolSlug: string;
   connectedAccountId?: string;
   arguments: Record<string, unknown>;

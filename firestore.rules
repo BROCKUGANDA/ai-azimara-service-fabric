@@ -184,10 +184,12 @@ service cloud.firestore {
 
     function isValidAuditEvent(data, wsId) {
       return data.keys().hasAll(['workspaceId', 'actorId', 'actorName', 'action', 'entityType', 'entityId', 'prevHash', 'entryHash', 'summary', 'createdAt']) &&
-        data.keys().hasOnly(['workspaceId', 'actorId', 'actorName', 'action', 'entityType', 'entityId', 'prevHash', 'entryHash', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['workspaceId', 'actorId', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'prevHash', 'entryHash', 'summary', 'timestamp', 'createdAt']) &&
         data.workspaceId == wsId &&
         isValidId(data.actorId) &&
         isStringBounded(data.actorName, 1, 120) &&
+        (!('actorRole' in data) || isStringBounded(data.actorRole, 1, 32)) &&
+        (!('timestamp' in data) || isStringBounded(data.timestamp, 10, 40)) &&
         isStringBounded(data.action, 1, 120) &&
         isStringBounded(data.entityType, 1, 64) &&
         isStringBounded(data.entityId, 1, 128) &&
@@ -345,7 +347,18 @@ service cloud.firestore {
             (isActiveMember(workspaceId) &&
               myMember(workspaceId).role in ['client_admin', 'client_requester'] &&
               existing().clientOrgId == myMember(workspaceId).clientOrgId &&
-              existing().status in ['INFORMATION_REQUIRED', 'AWAITING_CUSTOMER_ACCEPTANCE']) ||
+              incoming().title == existing().title &&
+              incoming().data.clientOrgId == existing().data.clientOrgId &&
+              (incoming().status == existing().status || incoming().status in ['CLOSED', 'REOPENED']) &&
+              incoming().data.messages.size() >= existing().data.messages.size() &&
+              incoming().data.transitions.size() >= existing().data.transitions.size() &&
+              incoming().data.diff(existing().data).affectedKeys().hasOnly([
+                'status',
+                'messages',
+                'transitions',
+                'customerSatisfaction',
+                'updatedAt'
+              ])) ||
             isGlobalAdmin()
           );
         allow delete: if false;
@@ -399,11 +412,18 @@ service cloud.firestore {
           incoming().clientOrgId == existing().clientOrgId &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          incoming().data.status == incoming().status &&
           (
             isProviderOperator(workspaceId) ||
             (canReadClientScoped(workspaceId, existing()) &&
               existing().status == 'awaiting_acceptance' &&
-              incoming().status in ['accepted', 'changes_requested']) ||
+              incoming().status in ['accepted', 'changes_requested'] &&
+              incoming().data.diff(existing().data).affectedKeys().hasOnly([
+                'status',
+                'acceptedBy',
+                'acceptedAt',
+                'customerFeedback'
+              ])) ||
             isGlobalAdmin()
           );
         allow delete: if false;
@@ -432,11 +452,36 @@ service cloud.firestore {
           incoming().clientOrgId == existing().clientOrgId &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'data', 'updatedAt']) &&
+          incoming().data.status == incoming().status &&
+          incoming().data.inputHash == existing().data.inputHash &&
+          incoming().data.caseId == existing().data.caseId &&
+          incoming().data.clientOrgId == existing().data.clientOrgId &&
+          incoming().data.expiresAt == existing().data.expiresAt &&
           (
             (existing().status == 'pending' &&
               incoming().status in ['approved', 'rejected', 'changes_requested', 'invalidated', 'expired'] &&
               isApprover(workspaceId) &&
-              canReadClientScoped(workspaceId, existing())) ||
+              myMember(workspaceId).role in existing().data.requiredAuthority &&
+              canReadClientScoped(workspaceId, existing()) &&
+              incoming().data.diff(existing().data).affectedKeys().hasOnly([
+                'status',
+                'decidedBy',
+                'decidedByRole',
+                'decidedAt',
+                'decisionReason',
+                'delegatedTo',
+                'executedAt',
+                'executionReceiptId'
+              ])) ||
+            (existing().status == 'approved' &&
+              incoming().status == 'approved' &&
+              isApprover(workspaceId) &&
+              myMember(workspaceId).role in existing().data.requiredAuthority &&
+              canReadClientScoped(workspaceId, existing()) &&
+              incoming().data.diff(existing().data).affectedKeys().hasOnly([
+                'executedAt',
+                'executionReceiptId'
+              ])) ||
             isWorkspaceAdmin(workspaceId) ||
             isGlobalAdmin()
           );

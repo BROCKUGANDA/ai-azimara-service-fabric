@@ -44,3 +44,22 @@ test('firestore.rules restricts approvals update keys to status, data, updatedAt
   const approvalSection = rules.slice(rules.indexOf('match /approvals/{recordId}'), rules.indexOf('match /engagements/{recordId}'));
   assert.match(approvalSection, /affectedKeys\(\)\.hasOnly\(\['status', 'data', 'updatedAt'\]\)/);
 });
+
+test('firestore.rules pins approval material fields and required authority on updates', () => {
+  const approvalSection = rules.slice(rules.indexOf('match /approvals/{recordId}'), rules.indexOf('match /engagements/{recordId}'));
+  assert.match(approvalSection, /incoming\(\)\.data\.inputHash == existing\(\)\.data\.inputHash/);
+  assert.match(approvalSection, /myMember\(workspaceId\)\.role in existing\(\)\.data\.requiredAuthority/);
+  assert.match(approvalSection, /APPROVAL|executedAt/);
+});
+
+test('firestore.rules scopes client case updates and pins immutable fields', () => {
+  const caseSection = rules.slice(rules.indexOf('match /cases/{recordId}'), rules.indexOf('match /evidence/{recordId}'));
+  assert.match(caseSection, /incoming\(\)\.data\.diff\(existing\(\)\.data\)\.affectedKeys\(\)\.hasOnly/);
+  assert.match(caseSection, /incoming\(\)\.data\.clientOrgId == existing\(\)\.data\.clientOrgId/);
+});
+
+test('firestore.rules allows audit timestamps and actor role metadata for hash verification', () => {
+  assert.match(rules, /isValidAuditEvent/);
+  assert.match(rules, /'actorRole'/);
+  assert.match(rules, /'timestamp'/);
+});

@@ -74,6 +74,7 @@ export const VerifiedWorkGraph: React.FC<Props> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(nodes.find((n) => n.epistemicState === 'AI_INTERPRETATION')?.id ?? nodes[0]?.id ?? null);
   const [tierFilter, setTierFilter] = useState<string>('all');
+  const [verifying, setVerifying] = useState(false);
 
   const filteredNodes = useMemo(() => {
     if (tierFilter === 'all') return nodes;
@@ -258,12 +259,20 @@ export const VerifiedWorkGraph: React.FC<Props> = ({
             <div className="pt-3 border-t border-[var(--loom-border)] space-y-2">
               <button
                 type="button"
-                disabled={!canVerify}
-                onClick={() => void onVerifyNode(selectedNode.id, 'human')}
+                disabled={!canVerify || verifying}
+                onClick={async () => {
+                  if (!canVerify || verifying) return;
+                  setVerifying(true);
+                  try {
+                    await onVerifyNode(selectedNode.id, 'human');
+                  } finally {
+                    setVerifying(false);
+                  }
+                }}
                 className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-md bg-[#51E0BE] text-[#071411] hover:bg-[#66e7c8] disabled:opacity-50 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Verify as Human Fact
+                {verifying ? 'Verifying…' : 'Verify as Human Fact'}
               </button>
               <button
                 type="button"
